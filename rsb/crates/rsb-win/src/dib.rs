@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The bar's pixel surface: a top-down 32-bit DIB section the renderer draws
 //! into directly and `UpdateLayeredWindowIndirect` reads from. Premultiplied
 //! BGRA, `width * 4` bytes per row (a 32-bit DIB has no row padding).

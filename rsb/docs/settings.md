@@ -1,3 +1,4 @@
+<!-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur). -->
 # Changing RSB's settings from a program
 
 `rsb settings` reads and changes the settings that matter most (the preset, a

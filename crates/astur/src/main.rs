@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 // astur — Alt-drag move/resize for Windows
 //
 // Hold LEFT ALT, then:

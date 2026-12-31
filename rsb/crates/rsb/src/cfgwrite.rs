@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The one place `bar.toml` and `style.css` are written.
 //!
 //! Every write takes a lock file, checks every file it opens on the open

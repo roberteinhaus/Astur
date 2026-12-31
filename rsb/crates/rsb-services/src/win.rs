@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Small Win32 helpers shared by the services: owned handles, events, wide
 //! strings, user and session identity.
 

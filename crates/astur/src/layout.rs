@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Tiling layout math: pure geometry, no Win32 state. Given a work area and a
 //! window count, produce the target rectangle for each window. The scrolling
 //! strip (bottom of the file) also decides where off-screen tiles go.

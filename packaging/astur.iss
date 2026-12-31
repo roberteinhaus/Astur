@@ -1,3 +1,4 @@
+; Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 ; Astur (Full) installer — Inno Setup script.
 ;
 ; Builds a per-user setup.exe (no admin) that installs the window-manager exe
@@ -14,7 +15,7 @@
 ; (The hawk .ico is embedded in every exe via build.rs + embed-resource.)
 
 #define AppName "Astur"
-#define AppVersion "3.1.0"
+#define AppVersion "3.1.1"
 #define AppPublisher "Astur"
 #define AppURL "https://astur.app"
 #define AppExe "Astur.exe"

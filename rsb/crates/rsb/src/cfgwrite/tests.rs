@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The writer on real files in scratch folders: hand edits, refusals, the
 //! undo entries, crashes, and the lock.
 

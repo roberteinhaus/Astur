@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The UI thread's side of the bar: bars, scenes, the renderer, presenting
 //! frames, input, config reloads, plates and the test flags. Everything that
 //! blocks or reads a file lives on another thread; this one only drains its

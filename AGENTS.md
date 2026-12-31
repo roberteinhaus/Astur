@@ -1,3 +1,4 @@
+<!-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur). -->
 # AGENTS.md — Astur
 
 Guidance for AI agents (and humans) working on this repo. Read this first, then

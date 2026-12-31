@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 // Astur Settings — the GUI for astur.conf / navbar.conf.
 //
 // Runs as a SEPARATE process from the window manager (a GUI crash must never
@@ -3504,7 +3505,7 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.hyperlink_to("astur.app", "https://astur.app");
-                ui.hyperlink_to("GitHub", "https://github.com/Page011/Astur");
+                ui.hyperlink_to("GitHub", "https://github.com/roberteinhaus/Astur");
             });
         });
     }

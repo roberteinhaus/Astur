@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The log: a size-capped rotating file behind the `log` facade, plus the
 //! panic hook.
 //!

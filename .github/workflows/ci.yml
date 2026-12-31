@@ -1,3 +1,4 @@
+# Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 name: CI
 
 # Gate on every push and PR, not only on tags. Before this existed the 21+ tests

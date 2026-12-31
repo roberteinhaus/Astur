@@ -1,3 +1,4 @@
+<!-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur). -->
 # Architecture
 
 RSB draws one bar window per monitor (or several: a top and a bottom bar)

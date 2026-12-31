@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The config reader: a folder watcher (recursive, 25 ms debounce) feeds a
 //! thread that reads and parses what changed, so the UI thread never touches
 //! a file. A changed `bar.toml` or `.css` is rebuilt as one `ConfigUpdate`;

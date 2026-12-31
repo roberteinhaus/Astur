@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! One bar's scene: widget trees in, a draw list and a damage rectangle out.
 //!
 //! The bar is a fixed skeleton the scene builds itself:
