@@ -897,11 +897,16 @@ fn workspaces_find_the_own_monitor_by_handle_then_device_then_index() {
             "by-index",
         ),
     ];
-    for (monitors, want) in cases {
+    for ((monitors, want), place) in cases.into_iter().zip([1, 1, 0]) {
         let mut h = bench();
         start(&mut h, "workspaces", &[]);
         h.send(ok(ServiceId::Workspaces, value(monitors)));
         assert_eq!(pills(&h, 1), vec![format!("box.ws.focused.button(text=\"{want}\")")]);
+        // The wheel steps the monitor shown, by its place in the window manager's list.
+        h.take_requests();
+        wheel(&mut h, 1, -1.0);
+        let next = WorkspaceCommand::FocusNext(Some(place));
+        assert_eq!(commands(&h), [ServiceCommand::Workspaces(next)], "{want}");
     }
     // No match at all: every monitor's workspaces show, never a blank widget.
     let mut h = bench();

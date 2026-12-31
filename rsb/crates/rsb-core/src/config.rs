@@ -22,7 +22,7 @@ pub const CONFIG_VERSION: i64 = 1;
 /// Preset used when `preset` is not set.
 pub const DEFAULT_PRESET: &str = "soft";
 /// Presets shipped inside the binary. `default` was the default before 4.0 and
-/// keeps its name, so a `bar.toml` that picks it looks as it did.
+/// keeps its name, so a `bar.toml` that picks it keeps the chevrons.
 pub const BUILTIN_PRESETS: &[&str] = &["soft", "default", "fluent", "astur-classic", "glass"];
 
 /// The name of a preset of the user's own, `presets\<name>.toml` in the

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 mod common;
 
 use std::sync::Arc;
@@ -295,6 +296,24 @@ fn the_virtual_bar_and_widget_reach_the_content_through_variables_inheritance_an
     assert!(root.classes.iter().any(|c| &**c == "above"));
     assert!(root.classes.iter().any(|c| &**c == "blur"));
     assert_eq!(root.style.color, rsb_core::color::Color::rgba8(0, 0, 255, 255));
+}
+
+#[test]
+fn a_popup_above_its_anchor_grows_upwards_from_it() {
+    let css = "popup { width: 100px; height: 0 } popup:open { height: 80px; transition: height 200ms linear }";
+    for (side, tops) in [(Side::Below, [0.0, 0.0, 0.0]), (Side::Above, [80.0, 40.0, 0.0])] {
+        let (bar, _) = bar_with_popup(css, open_props(1), vec![]);
+        let mut p = popup_scene(css, &decls(&bar)[0], side, 200, 100);
+        let t = Instant::now();
+        p.natural_size(&mut FixedMeasure);
+        frame(&mut p, t);
+        p.set_open(true, t);
+        for (at, top) in [0, 100, 200].into_iter().zip(tops) {
+            frame(&mut p, t + ms(at));
+            let r = root_of(&p).rect;
+            assert_eq!((r.y, r.h), (top, at as f32 * 0.4), "{side:?} at {at} ms");
+        }
+    }
 }
 
 #[test]
