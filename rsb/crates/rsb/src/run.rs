@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Running the bar: the start-up order, the wiring of every thread, and the
 //! stop order. See `docs/architecture.md` for the picture.
 
@@ -6,7 +7,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use rsb_core::config::{default_config, load_config};
+use rsb_core::config::{DEFAULT_PRESET, default_config, load_config};
 use rsb_core::geom::RectPx;
 use rsb_core::ipc::{Command, Reply};
 use rsb_core::msg::{ScriptOut, ScriptSink};
@@ -221,14 +222,14 @@ pub fn run(parsed: &Parsed, opts: &RunOpts) -> ExitCode {
 
     // Read and parse before the loop starts: nothing here is UI-thread I/O.
     let mut font_cache = FontCache::default();
-    let mut built = cfgload::build_cached(&config_dir, None, "default", &mut font_cache);
+    let mut built = cfgload::build_cached(&config_dir, None, DEFAULT_PRESET, &mut font_cache);
     if built.config.is_none() {
         // A broken bar.toml on the very first start still gets a bar; the plate says why.
         built.config = load_config(None, &|n| assets::preset_toml(n).map(str::to_string))
             .config
             .or_else(|| Some(default_config()));
     }
-    let preset = built.config.as_ref().map_or_else(|| "default".to_string(), |c| c.preset.clone());
+    let preset = built.config.as_ref().map_or_else(|| DEFAULT_PRESET.to_string(), |c| c.preset.clone());
     // A copy of what loaded clean, so `rsb settings restore` has something to put back after a bad hand edit.
     reader::keep_last_good_soon(&config_dir, &built);
     let first = ConfigUpdate { kind: ReloadKind::Initial, hashes: built.hashes, built, notified_wall_ms: wall_ms() };

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The real binary: `rsb render` with misbehaving widgets, exit codes as
 //! cmd.exe reports them, eject and types, and (through the desktop lock)
 //! a running bar answering every command over its pipe.
@@ -339,7 +340,7 @@ fn render_draws_the_default_bar_with_sample_values() {
         .arg("--config-dir")
         .arg(dir.join("none")));
     assert_eq!(code, 0, "{out} {err}");
-    assert!(out.contains("1200x36 px") && out.contains("0 plates"), "{out}");
+    assert!(out.contains("1200x34 px") && out.contains("0 plates"), "{out}");
     let bytes = std::fs::read(&png).unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
     assert!(!dir.join("none").exists(), "render never creates the config folder");

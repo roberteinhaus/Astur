@@ -1,13 +1,14 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `center_on` from a preset: it applies only when the named widget is in the
 //! effective centre zone, and a user who replaced `center` is not warned
 //! about a key they never wrote. A `center_on` the user wrote still is.
 
 use rsb_core::config::*;
 
-const DEFAULT_PRESET: &str = include_str!("../../../assets/presets/default.toml");
+const DEFAULT_PRESET: &str = include_str!("../../../assets/presets/soft.toml");
 
 fn presets(name: &str) -> Option<String> {
-    (name == "default").then(|| DEFAULT_PRESET.to_string())
+    (name == "soft").then(|| DEFAULT_PRESET.to_string())
 }
 
 fn load(user: Option<&str>) -> ConfigLoad {

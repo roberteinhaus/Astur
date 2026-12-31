@@ -16,9 +16,9 @@ A start writes whichever of these is missing, and never touches one that is
 there: a short, commented `bar.toml`, an empty `style.css` (comments only), an
 empty `widgets\` folder and the editor files described in
 [Editor setup](#editor-setup-vs-code-and-luau-lsp). With no files at all you get the
-`default` bar: chevron-shaped segments hanging from the top edge, workspaces and
-media on the left, memory, CPU, a button, the clock and the date in the middle,
-status, battery, tray and a record button on the right.
+`soft` bar: rounded capsules along the top edge, workspaces and media on the
+left, the clock, a button and the date in the middle, CPU, memory, volume,
+network and battery on the right.
 
 ## 1. bar.toml
 
@@ -33,22 +33,22 @@ change.
 
 ```toml
 config_version = 1          # must be 1 when present
-preset = "default"          # default | soft | fluent | astur-classic | glass
+preset = "soft"             # soft | default | fluent | astur-classic | glass
 
 [[bar]]                     # zero or more; none written = the preset's bars
 name = "main"               # a-z 0-9 _ -, at most 32; also the name for: rsb toggle main
 monitors = "*"              # "*", "primary", 0, "DISPLAY2", or a list of these
 position = "top"            # top | bottom
-height = 36                 # logical px, 16 to 128
+height = 34                 # logical px, 16 to 128
 floating = false            # true: a rounded bar kept away from the screen edge
 margin = 8                  # floating only, 0 to 64
 radius = 0                  # 0 to 64; 10 when floating; a CSS border-radius wins
 reserve = true              # keep maximised windows clear of the bar
 fullscreen = "below"        # below | hide | stay, what to do over a fullscreen app
 left = ["workspaces", "media"]
-center = ["memory", "cpu", "dashboard", "clock", "date"]
+center = ["clock", "dashboard", "date"]
 center_on = "dashboard"     # this widget of `center` sits in the middle of the bar
-right = ["status", "battery", "tray", "power"]
+right = ["cpu", "memory", "volume", "network", "battery", "power"]
 
 [widget.clock]              # options for every "clock"
 format = "HH:mm"
@@ -162,8 +162,8 @@ a typo shows. Time formats are described under `rsb.time.format`.
 
 | Preset | What it is |
 |---|---|
-| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them |
-| `soft` | quiet rounded capsules with 6 px of wallpaper above, Segoe UI 13 px, Fluent icons, one soft accent, the programs of each workspace as icons, the PC's state in one capsule on the right. The same panels as `default`, rounded; the middle capsule widens into the dashboard |
+| `soft` | the default: quiet rounded capsules with 6 px of wallpaper above, Segoe UI 13 px, Fluent icons, one soft accent, the programs of each workspace as icons, the PC's state in one capsule on the right. The same panels as `default`, rounded; the middle capsule widens into the dashboard |
+| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them. The default look before 4.0, kept under its own name |
 | `fluent` | full width, translucent, dark or light with Windows, Segoe UI 13 px, Fluent icons, accent pills for workspaces: the first default look, kept under its own name |
 | `astur-classic` | Astur's own bar: height 28, Segoe UI at 14 px, Astur's dark (`#C0CAF5` on `#1A1B26`, accent `#66AAFF`) and light (`#1B1E24` on `#ECEEF2`, accent `#336382`) colours, semibold text, workspaces left, title in the middle, `cpu memory volume battery clock` right, text labels `CPU`, `RAM`, `VOL`, `BAT` instead of icons (`VOL MUTE` while muted), square 34 px workspace pills with no gap and no outline, 16 px between widgets, 8 px at the edges. Differences that remain: the dark palette is the base and the light one follows the Windows theme (Astur's own default is dark unless its theme setting says otherwise); the title is centred on the bar, not in the space left between the zones; Astur's layout indicator has no RSB widget and is left out. Astur's "inactive" colour is below 4.5:1 contrast, so empty workspace labels use a lighter or darker shade |
 | `glass` | floating (margin 8, radius 12), acrylic backdrop with a translucent fallback colour, each zone a pill, no shadow on the bar (the window edge would cut it) |
@@ -199,13 +199,13 @@ If the colours block made by rsb settings is at the end of your style.css, chang
 ### Your own preset
 
 To change everything about a preset, its bar layout and every rule of its
-sheet, copy it: `rsb eject --preset default` (or **Make my own** in Astur's
+sheet, copy it: `rsb eject --preset soft` (or **Make my own** in Astur's
 Settings) writes `presets\custom.toml` and `presets\custom.css` into the config
 folder, and `preset = "custom"` in `bar.toml` picks it. Both files are yours: the
 TOML is a preset's `bar.toml` (its `[[bar]]` tables, zones and widget options),
 the CSS its whole sheet. Save either and the bar changes at once; a mistake shows
 on the bar with the file and line, and the last good version stays. The built-in
-presets stay as shipped, so picking `default` again gives ours, and `custom`
+presets stay as shipped, so picking `soft` again gives ours, and `custom`
 yours.
 
 - Your `bar.toml` and `style.css` still sit on top of it, as on any preset. A

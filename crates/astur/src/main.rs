@@ -32352,7 +32352,7 @@ mod tests {
         if vk == c.key_cycle_layout {
             return pick(Cmd::CycleLayout(1), Cmd::CycleLayout(-1));
         }
-        // New in 3.3.0, compiled last.
+        // New in 4.0.0, compiled last.
         (vk == c.key_toggle_fullscreen).then(|| one(Cmd::ToggleFullscreen))?
     }
 

@@ -7469,7 +7469,7 @@ fn rsb_section(ui: &mut Ui, f: &mut Find) -> Option<String> {
                 // One preset of the person's own: made from the one in use,
                 // or opened once it is there.
                 let own = own_preset(presets);
-                let from = now.as_deref().unwrap_or("default");
+                let from = now.as_deref().unwrap_or("soft");
                 let meta = (
                     "Your own preset",
                     "Copies the preset in use into RSB's folder as Custom: every colour, gap and shape of it, for you to change. The bar picks up each save; the other presets stay as shipped.",
@@ -7786,7 +7786,7 @@ fn rsb_make_own(ctx: &egui::Context, from: &str, dir: &str) {
             None => (s.get.as_ref().and_then(|g| g.as_ref().ok()))
                 .and_then(|v| v["preset"]["value"].as_str().map(String::from)),
         };
-        if made && in_use.as_deref().unwrap_or("default") == from {
+        if made && in_use.as_deref().unwrap_or("soft") == from {
             s.edits.push(("preset".into(), Some("custom".into())));
         }
         s.regallery |= made;

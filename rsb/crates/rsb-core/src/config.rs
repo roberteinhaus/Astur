@@ -20,9 +20,10 @@ use crate::value::Value;
 /// The `config_version` this build writes and reads.
 pub const CONFIG_VERSION: i64 = 1;
 /// Preset used when `preset` is not set.
-pub const DEFAULT_PRESET: &str = "default";
-/// Presets shipped inside the binary.
-pub const BUILTIN_PRESETS: &[&str] = &["default", "soft", "fluent", "astur-classic", "glass"];
+pub const DEFAULT_PRESET: &str = "soft";
+/// Presets shipped inside the binary. `default` was the default before 4.0 and
+/// keeps its name, so a `bar.toml` that picks it looks as it did.
+pub const BUILTIN_PRESETS: &[&str] = &["soft", "default", "fluent", "astur-classic", "glass"];
 
 /// The name of a preset of the user's own, `presets\<name>.toml` in the
 /// config folder: lower-case letters, digits and `-`, at most 32. A built-in
@@ -242,7 +243,7 @@ pub struct ConfigLoad {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-/// The built-in values of a bar that sets nothing: the bar of the `default`
+/// The built-in values of a bar that sets nothing: the bar of the `soft`
 /// preset (a test in the binary crate keeps the two equal).
 fn default_bar(index: usize) -> BarSpec {
     let list = |names: &[&str]| -> Vec<ZoneItem> {
@@ -252,15 +253,15 @@ fn default_bar(index: usize) -> BarSpec {
         name: default_bar_name(index),
         monitors: vec![MonitorSelector::All],
         position: Position::Top,
-        height: 36,
+        height: 34,
         floating: false,
         margin: 8,
         radius: 0,
         reserve: true,
         fullscreen: FullscreenMode::Below,
         left: list(&["workspaces", "media"]),
-        center: list(&["memory", "cpu", "dashboard", "clock", "date"]),
-        right: list(&["status", "battery", "tray", "power"]),
+        center: list(&["clock", "dashboard", "date"]),
+        right: list(&["cpu", "memory", "volume", "network", "battery", "power"]),
         center_on: Some("dashboard".into()),
         pos: None,
     }
@@ -273,9 +274,9 @@ fn default_bar_name(index: usize) -> String {
 /// The config used when there is no `bar.toml` (and the fallback when the
 /// very first `bar.toml` read is broken, so a first start never shows an
 /// empty screen edge): one bar on every monitor,
-/// top, 36 px, reserved, left `workspaces media`, center `memory cpu
-/// dashboard clock date` centred on `dashboard`, right `status battery tray
-/// power`, preset `default`.
+/// top, 34 px, reserved, left `workspaces media`, center `clock dashboard
+/// date` centred on `dashboard`, right `cpu memory volume network battery
+/// power`, preset `soft`.
 pub fn default_config() -> Config {
     Config {
         config_version: CONFIG_VERSION,

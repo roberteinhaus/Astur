@@ -1407,7 +1407,7 @@ fn presets_templates_and_base_parse_with_no_diagnostics() {
     // No file at all gives the default preset.
     let load = config::load_config(None, &preset_toml);
     assert!(load.diagnostics.is_empty(), "{:?}", load.diagnostics);
-    assert_eq!(load.config.unwrap().preset, "default");
+    assert_eq!(load.config.unwrap().preset, "soft");
     for name in PRESETS {
         let cfg = load_preset(name);
         assert_eq!(cfg.preset, name);
@@ -1432,7 +1432,7 @@ fn presets_templates_and_base_parse_with_no_diagnostics() {
     };
     assert_eq!(
         plain(load.config.unwrap().bars),
-        plain(load_preset("default").bars),
+        plain(load_preset("soft").bars),
         "the template changes nothing until a line is uncommented"
     );
     let (sheet, diags) = Stylesheet::parse(&asset_text("config/style.css"), "style.css");

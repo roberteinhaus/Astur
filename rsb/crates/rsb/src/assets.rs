@@ -303,7 +303,7 @@ mod tests {
         assert_eq!(names(p), names(d));
         assert_eq!(
             (p.height, p.margin, p.floating, p.reserve, p.center_on.clone()),
-            (36, 8, false, true, d.center_on.clone())
+            (34, 8, false, true, d.center_on.clone())
         );
         assert_eq!((&p.name, p.position, p.fullscreen), (&d.name, d.position, d.fullscreen));
     }

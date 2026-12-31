@@ -1230,7 +1230,7 @@ fn config_log_holds_tokens_only() {
     let lines = change_lines(&plan, &applied);
     assert_eq!(lines.len(), 2);
     assert!(
-        lines[0].starts_with("bar.toml: bar main: height 36 -> 40; preset default -> glass; bar main: right ")
+        lines[0].starts_with("bar.toml: bar main: height 36 -> 40; preset soft -> glass; bar main: right ")
             && lines[0].ends_with("(undo 1)"),
         "{}",
         lines[0]

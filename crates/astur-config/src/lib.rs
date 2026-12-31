@@ -2268,7 +2268,7 @@ key_consume_right = ]
 # the workspace keys, so a workspace key or extra hotkey on Y keeps it.
 key_cycle_layout = Y
 # Alt+F: the focused window over the whole workspace, and back. Bound last, so
-# any other key on F keeps it (a config from before 3.3 floats windows with F:
+# any other key on F keeps it (a config from before 4.0 floats windows with F:
 # set key_toggle_float = T and key_toggle_tiling = G for today's defaults).
 key_toggle_fullscreen = F
 # ============================================================================
@@ -5199,7 +5199,7 @@ pub fn compile_keys(c: &Config) -> Keymap {
     // After the workspace keys (new in 2.5.0): a workspace key the user
     // already had on Y keeps it, and the clash is reported here.
     k.put_builtin(c, c.key_cycle_layout, NextLayout, Some(PreviousLayout));
-    // New in 3.3.0, the same way: F floated windows before.
+    // New in 4.0.0, the same way: F floated windows before.
     k.put_builtin(c, c.key_toggle_fullscreen, ToggleFullscreen, None);
     k
 }
@@ -5821,7 +5821,7 @@ outer_gap = 4
         assert_eq!(m[&(MOD_ALT, 0x46)], (Action::ToggleFullscreen, 0));
         assert_eq!(m[&(MOD_ALT, 0x54)], (Action::ToggleFloat, 0));
         assert_eq!(m[&(MOD_ALT, 0x47)], (Action::ToggleTiling, 0));
-        // The lines every file from before 3.3 has: they keep their meaning,
+        // The lines every file from before 4.0 has: they keep their meaning,
         // and Settings says why fullscreen has no key.
         let old = parse_text("key_toggle_tiling = T\nkey_toggle_float = F");
         let m = keymap(&old);

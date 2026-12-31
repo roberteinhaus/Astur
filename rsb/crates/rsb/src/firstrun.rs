@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The config folder's files: what the first start writes, what every start
 //! refreshes, `rsb types` and `rsb eject`. Nothing here ever overwrites a
 //! file the user may have edited; the one exception is `types/rsb.d.luau`,
@@ -372,6 +373,6 @@ mod tests {
             assert_eq!(eject_preset(root.path(), bad), Err(EjectError::UnknownPreset(bad.into())), "{bad:?}");
         }
         assert!(!root.path().join("presets").exists(), "a refused name writes nothing");
-        assert!(eject_preset(root.path(), "x").unwrap_err().to_string().contains("built-in presets: default"));
+        assert!(eject_preset(root.path(), "x").unwrap_err().to_string().contains("built-in presets: soft"));
     }
 }

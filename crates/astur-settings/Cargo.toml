@@ -1,7 +1,7 @@
 # Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 [package]
 name = "astur-settings"
-version = "3.3.0"
+version = "4.0.0"
 edition = "2021"
 description = "Astur settings GUI — friendly editor for astur.conf / navbar.conf"
 license = "Apache-2.0"

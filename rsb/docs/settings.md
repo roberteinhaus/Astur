@@ -107,7 +107,7 @@ running bar takes it on its pipe (see [Over the pipe](#over-the-pipe)).
 
 | Key | File | Accepted | Written as |
 |---|---|---|---|
-| `preset` | `bar.toml` | one of `default`, `soft`, `fluent`, `astur-classic`, `glass` | `preset = "fluent"` |
+| `preset` | `bar.toml` | one of `soft`, `default`, `fluent`, `astur-classic`, `glass` | `preset = "fluent"` |
 | `bar.<bar>.position` | `bar.toml` | `top`, `bottom` (any case) | `position = "bottom"` |
 | `bar.<bar>.height` | `bar.toml` | an integer from 16 to 128 (logical px) | `height = 40` |
 | `bar.<bar>.floating` | `bar.toml` | `true` or `false` | `floating = true` |
@@ -183,7 +183,7 @@ as `\u` escapes.
 | `files.<file>.error` | Null, or `{"at":"bar.toml:7:3","message":"..."}` when the file does not parse (`at` is `file:line:column`). |
 | `files.<file>.edited_by_hand` | The file differs from what settings last wrote there. False when settings never wrote it. |
 | `files.<file>.last_good` | The saved copy passes the same check as `restore`. An empty file is valid; a damaged copy is not. |
-| `preset` | `{value, source, at}` for the preset `bar.toml` picks, even one that cannot be used (an unknown name runs as `default` with a warning; for one of your own that does not load, the bar keeps its last good version); null when `bar.toml` does not parse. |
+| `preset` | `{value, source, at}` for the preset `bar.toml` picks, even one that cannot be used (an unknown name runs as `soft` with a warning; for one of your own that does not load, the bar keeps its last good version); null when `bar.toml` does not parse. |
 | `bars` | One entry per bar (or the one named by `--bar`); null when `bar.toml` does not parse. |
 | `bars[].name`, `bars[].index` | The bar's name and its position in the list. |
 | `bars[].<key>` | `position`, `height`, `floating`, `left`, `center`, `right`, `center_on`, `monitors`, `margin`, `radius`, `reserve`, `fullscreen`, each as `{value, source, at, editable}`. |
@@ -213,7 +213,7 @@ stay.
 
 ```json
 {"contract":1,"ok":true,"kind":"presets","current":"default","high_contrast":false,
- "presets":[{"name":"default","title":"Default",
+ "presets":[{"name":"default","title":"Chevrons",
    "description":"Chevron segments along the top edge, with a panel for every widget.",
    "schemes":["dark","light"],"bars":1,"bar":{"position":"top","height":36,"floating":false},
    "tune":[{"var":"accent","label":"Accent","editable":true,"dark":"#81cbea","light":"#81cbea"}],
@@ -324,7 +324,7 @@ starts nothing, and `setup` is never called. A module that takes longer than
 ```json
 {"contract":1,"ok":true,"kind":"schema","config_version":1,
  "keys":[{"key":"preset","file":"bar.toml","type":"choice","label":"Preset","help":"...","values":["default","soft","fluent","astur-classic","glass"],"default":"default"},
-         {"key":"bar.*.height","file":"bar.toml","type":"int","min":16,"max":128,"unit":"logical px","default":36},
+         {"key":"bar.*.height","file":"bar.toml","type":"int","min":16,"max":128,"unit":"logical px","default":34},
          {"key":"bar.*.left","file":"bar.toml","type":"zone","max_items":64,"label":"Left zone","help":"...","default":["workspaces","title"]},
          {"key":"color.accent","file":"style.css","type":"color","schemes":["dark","light"]}],
  "file_only":["config_version","bar.*.name","bar.*.monitors"]}
@@ -435,7 +435,7 @@ how the file was edited and belong in a log, not on a page.
 |---|---|---|
 | `hand_edit_kept` | No `--expect` was given and the file differs from what settings last wrote; the change was made on the text as it is. For `style.css` with a colours block the message says that edits outside the block are kept, and the notice is left out when every changed line is inside the block (`block_edit_replaced` says that one is replaced or removed, but only when a colour of the block now differs from the shades of its accent: an edit inside the block that changes no colour, such as spacing or capitals, is not reported). | |
 | `file_created` | The file or folder was missing and was written from the template first. | |
-| `example_turned_live` | A commented example line of the template (`# preset = "default"`) was turned into the live line. | `line` |
+| `example_turned_live` | A commented example line of the template (`# preset = "soft"`) was turned into the live line. | `line` |
 | `bars_now_listed` | `[[bar]]` tables were inserted or uncommented, so the file now fixes the number of bars. | `count` |
 | `now_yours` | A zone list the preset set is now written in your file. | `zones` (a list of `{bar, zone}`), `fix` (a list of `unset` changes, one for each zone) |
 | `unpinned` | A `center_on` of yours that named the moved widget was removed. | `widget` |

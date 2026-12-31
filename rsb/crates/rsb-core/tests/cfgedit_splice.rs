@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The edit engine on text: spans, example lines, zone edits, the empty
 //! `[[bar]]` insert, line endings.
 
@@ -222,7 +223,7 @@ fn the_templates_preset_example_is_turned_live_in_place() {
     assert_eq!(live_lines(&p), vec![line]);
     check_file_plan(TEMPLATE_BAR, fp, &live_lines(&p));
     assert_eq!(effective(&fp.after).preset, "fluent");
-    assert_eq!(fp.what, "preset default -> fluent");
+    assert_eq!(fp.what, "preset soft -> fluent");
 }
 
 #[test]
@@ -378,11 +379,7 @@ fn a_zone_the_preset_set_is_written_in_full_and_reported() {
     let text = "[[bar]]\nname = \"main\"\nleft = [\"workspaces\"]\n";
     let q = plan(text, &[add("text", "main", Zone::Center, Some(0))]).unwrap();
     let fp = bar_file(&q);
-    assert!(
-        fp.after.ends_with("center = [\"text\", \"memory\", \"cpu\", \"dashboard\", \"clock\", \"date\"]\n"),
-        "{}",
-        fp.after
-    );
+    assert!(fp.after.ends_with("center = [\"text\", \"clock\", \"dashboard\", \"date\"]\n"), "{}", fp.after);
     let now = q.notices.iter().find(|n| n.code == NoticeCode::NowYours).expect("now_yours");
     assert_eq!(now.extra["zones"], json!([{"bar": "main", "zone": "center"}]));
     assert!(now.next.as_deref().unwrap().contains("rsb settings unset bar.main.center"));

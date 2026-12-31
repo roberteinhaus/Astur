@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
-use rsb_core::config::{BUILTIN_PRESETS, default_config, load_config};
+use rsb_core::config::{BUILTIN_PRESETS, DEFAULT_PRESET, default_config, load_config};
 use rsb_core::css::MediaEnv;
 use rsb_core::diag::{DiagKind, Diagnostic, Plate};
 use rsb_core::element::{InstanceId, WidgetTree};
@@ -95,7 +95,7 @@ pub fn run(config_dir: Option<&Path>, log_dir: Option<&Path>, o: &RenderOpts) ->
         eprintln!("rsb: unknown preset '{p}' (presets: {})", BUILTIN_PRESETS.join(", "));
         return ExitCode::from(1);
     }
-    let built = cfgload::build(&config_dir, o.preset.as_deref(), "default");
+    let built = cfgload::build(&config_dir, o.preset.as_deref(), DEFAULT_PRESET);
     let drawn = match draw(&config_dir, &built, o) {
         Ok(d) => d,
         Err(e) => {
