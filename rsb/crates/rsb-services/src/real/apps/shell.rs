@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The shell calls behind the apps service: the AppsFolder list, icons, Start menu change
 //! notices, and launching. Everything here runs on an STA thread (the list and the icons on the
 //! service's own, a launch on a short-lived one).
@@ -22,7 +23,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, HWND_MESSAGE, SW_SHOWNORMAL, WINDOW_EX_STYLE, WS_POPUP,
 };
-use windows::core::{Interface, PCWSTR, w};
+use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 use crate::real::images;
 use crate::win::wide;
@@ -89,6 +90,19 @@ pub(crate) fn list_apps(max_id: usize) -> Result<Vec<Listed>, String> {
         a.entry.name.to_lowercase().cmp(&b.entry.name.to_lowercase()).then_with(|| a.entry.id.cmp(&b.entry.id))
     });
     Ok(out)
+}
+
+/// The icon Windows shows for a program file.
+pub(crate) fn icon_of_file(path: &str) -> Result<RgbaImage, String> {
+    // SAFETY: a plain shell call from an initialised STA thread; the string is copied.
+    let item: IShellItem =
+        unsafe { SHCreateItemFromParsingName(&HSTRING::from(path), None) }.map_err(|e| format!("no such file: {e}"))?;
+    icon_of(&item, icon_side(), true).or_else(|_| icon_of(&item, icon_side(), false))
+}
+
+/// The icon of an app by its id, when the Start menu's apps folder knows it.
+pub(crate) fn icon_of_app(id: &str) -> Result<RgbaImage, String> {
+    icon_of_file(&format!("shell:AppsFolder\\{id}"))
 }
 
 /// The icon side in pixels: 32 at 100 % scaling, more on a scaled desktop.

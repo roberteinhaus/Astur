@@ -29,7 +29,7 @@ With no `bar.toml` you get one bar per monitor along the top edge, 36 px tall,
 reserving its space, dark or light with Windows. It is drawn as chevron-edged
 segments in three tones with an accent, in JetBrains Mono with SVG icons:
 
-- left: workspaces and the media control (title and artist, a progress line
+- left: workspaces, each with the icons of its programs, and the media control (title and artist, a progress line
   along its lower edge, a click opens the player panel);
 - centre: memory, CPU, the dashboard button, the clock (hover for seconds) and
   the date (a click opens a calendar), with the button centred on the bar;
@@ -44,7 +44,7 @@ Lock) that needs a deliberate click or Enter and never forces programs closed.
 The `volume` and `network` widgets, which are not in the default bar, bring
 panels of their own. Everything above is a Luau widget file written against
 the public API, so `rsb eject <widget>` copies any of them for you to change.
-Other presets (`fluent`, `glass`, `astur-classic`) are selected with
+Other presets (`soft`, `fluent`, `glass`, `astur-classic`) are selected with
 `preset = "<name>"` in `bar.toml`, and `rsb eject --preset <name>` copies one as
 `custom`, your own preset to change everything about.
 

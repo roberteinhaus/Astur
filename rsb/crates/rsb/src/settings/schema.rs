@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `settings schema`: every key the settings commands may change, with its
 //! type and limits, built from the parser's own tables so no limit is
 //! written twice. `docs/settings-schema.json` is the committed output.
@@ -151,7 +152,7 @@ pub(crate) mod tests {
         );
         let height = &v["keys"][2];
         assert_eq!((height["min"].clone(), height["max"].clone()), (json!(16), json!(128)));
-        assert_eq!(v["keys"][0]["values"], json!(["default", "fluent", "astur-classic", "glass"]));
+        assert_eq!(v["keys"][0]["values"], json!(["default", "soft", "fluent", "astur-classic", "glass"]));
         assert_eq!(v["keys"][4]["max_items"], 64);
         assert_eq!(
             v["file_only"],

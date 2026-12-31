@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Preset previews: drawn on demand by the render path, kept in a cache
 //! folder, and drawn again only when something the picture depends on
 //! changed. Nothing here opens a window or touches the user's own folders:
@@ -9,7 +10,7 @@ use std::time::Instant;
 use rsb_app::preview::{self, Preview, PreviewOpts};
 use rsb_core::preset::Scheme;
 
-const PRESETS: [&str; 4] = ["default", "fluent", "glass", "astur-classic"];
+const PRESETS: [&str; 5] = ["default", "soft", "fluent", "glass", "astur-classic"];
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("preview-{tag}-{}", std::process::id()));
@@ -44,21 +45,21 @@ fn has_pixel(img: &rsb_app::pngread::Picture, rgb: [u8; 3]) -> bool {
 }
 
 #[test]
-fn eight_previews_are_drawn_once_then_read_from_the_cache() {
+fn every_preview_is_drawn_once_then_read_from_the_cache() {
     let dir = scratch("all");
     std::fs::create_dir_all(dir.join("cfg")).unwrap();
     let t = Instant::now();
     let cold = preview::render(&names(), &opts(&dir, false)).expect("the previews draw");
     let cold_ms = t.elapsed().as_millis();
-    assert_eq!(cold.len(), 8);
+    assert_eq!(cold.len(), 2 * PRESETS.len());
     assert!(cold.iter().all(|p| !p.cached && !p.mine && p.scale == 1.0), "{cold:?}");
     let t = Instant::now();
     let warm = preview::render(&names(), &opts(&dir, false)).expect("the cache answers");
     let warm_ms = t.elapsed().as_millis();
-    eprintln!("previews, rdp: cold {cold_ms} ms for 8, warm {warm_ms} ms for 8");
+    eprintln!("previews, rdp: cold {cold_ms} ms, warm {warm_ms} ms");
     assert!(warm.iter().all(|p| p.cached), "{warm:?}");
     assert_eq!(cold.iter().map(|p| &p.path).collect::<Vec<_>>(), warm.iter().map(|p| &p.path).collect::<Vec<_>>());
-    assert!(warm_ms < 100, "a warm read took {warm_ms} ms");
+    assert!(warm_ms < 15 * warm.len() as u128, "a warm read took {warm_ms} ms");
     assert!(cold_ms < 2000, "a cold run took {cold_ms} ms");
 
     let mut sizes = Vec::new();
@@ -80,8 +81,8 @@ fn eight_previews_are_drawn_once_then_read_from_the_cache() {
         assert!(!seen.contains(&img.rgba), "{} {} is the same picture as another", c.name, c.theme.name());
         seen.push(img.rgba);
     }
-    // Eight files and nothing else (no temp files left behind).
-    assert_eq!(std::fs::read_dir(dir.join("cache")).unwrap().count(), 8);
+    // One file per picture and nothing else (no temp files left behind).
+    assert_eq!(std::fs::read_dir(dir.join("cache")).unwrap().count(), 2 * PRESETS.len());
     eprintln!("preview PNG bytes: {sizes:?}");
 }
 

@@ -20,7 +20,7 @@ right = ["status", "battery", "tray", "power"]
 [widget.workspaces]
 hide_empty = false
 style = "text"
-active_format = "-{label}-"
+icons = 4
 
 [widget.media]
 format = "{title} - {artist}"
@@ -96,4 +96,5 @@ decorative = [
     "lock-curtain",
     "scrollbar-thumb",
     "row-tint",
+    "edge",
 ]

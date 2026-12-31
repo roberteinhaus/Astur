@@ -1,0 +1,314 @@
+/* soft: quiet rounded capsules that float over the wallpaper, dark or light
+   with Windows. One colour carries the accent: the label of the workspace you
+   are on, the button of the panel and what is switched on. Every colour is a
+   custom property, so one line in your own style.css changes it, for example
+   :root { --accent: #e5a50a; }
+   If the colours block made by rsb settings is at the end of your style.css, change the accent there. */
+/* Added by Robert Einhaus in 2026 (fork of Page011/Astur). */
+
+@media (prefers-color-scheme: dark) {
+	:root {
+		--seg: #16181d;
+		--hover: #22252c;
+		--press: #2b2f38;
+		--raised: #2a2e38;
+		--raised-hover: #333845;
+		--panel: #16181d;
+		--card: #1f2229;
+		--input: #282c35;
+		--row: #282c35;
+		--row-selected: #333845;
+		--row-hover: #323743;
+		--row-press: #3a404d;
+		--edge: #333845;
+		--tile-hover: #22252c;
+		--tile-press: #2b2f38;
+		--icon-hover: #3a404d;
+		--icon-press: #454c5b;
+		--fg: #e6e8ee;
+		--muted: #b3b8c4;
+		--accent: #a9b8ff;
+		--accent-hover: #bac6ff;
+		--accent-press: #97a8f5;
+		--accent-fg: #171c38;
+		--accent-text: var(--accent);
+		--accent-line: var(--accent);
+		--placeholder: #9298a6;
+		--dim: #747a88;
+		--warn: #ffc562;
+		--error: #ffb3b3;
+		--row-tint: rgba(169, 184, 255, 0.1);
+		--row-connected: #2e3448;
+		--row-connected-on: #373e55;
+		--audio-fill: rgba(255, 255, 255, 0.07);
+		--audio-fill-hover: rgba(255, 255, 255, 0.1);
+		--audio-fill-drag: rgba(255, 255, 255, 0.13);
+		--power-fill-1: #1f2229;
+		--power-tile: #2b2f38;
+		--power-tile-press: #343945;
+		--power-icon-hover: #c3ceff;
+		--overlay-dim: rgba(10, 11, 14, 0.55);
+		--overlay-dim-blur: rgba(10, 11, 14, 0.4);
+		--lock-curtain: #0c0d10;
+		--scrollbar-thumb: rgba(230, 232, 238, 0.5);
+	}
+}
+
+@media (prefers-color-scheme: light) {
+	:root {
+		--seg: #fafbfd;
+		--hover: #eceef3;
+		--press: #e0e3ea;
+		--raised: #e7e9f1;
+		--raised-hover: #dcdfea;
+		--panel: #fafbfd;
+		--card: #eff1f5;
+		--input: #e5e8ee;
+		--row: #e5e8ee;
+		--row-selected: #d8dce7;
+		--row-hover: #dde0e8;
+		--row-press: #d2d6e0;
+		--edge: #d8dce7;
+		--tile-hover: #eceef3;
+		--tile-press: #e0e3ea;
+		--icon-hover: #d2d6e0;
+		--icon-press: #c6cbd7;
+		--fg: #1c1f26;
+		--muted: #4d5361;
+		--accent: #4a57c9;
+		--accent-hover: #3f4bb8;
+		--accent-press: #3541a5;
+		--accent-fg: #ffffff;
+		--accent-text: #3a46ac;
+		--accent-line: #4a57c9;
+		--placeholder: #5c6270;
+		--dim: #70768a;
+		--warn: #7a4600;
+		--error: #9b1c1c;
+		--row-tint: rgba(74, 87, 201, 0.1);
+		--row-connected: #d9ddf2;
+		--row-connected-on: #cdd2ec;
+		--audio-fill: rgba(0, 0, 0, 0.05);
+		--audio-fill-hover: rgba(0, 0, 0, 0.07);
+		--audio-fill-drag: rgba(0, 0, 0, 0.09);
+		--power-fill-1: #fafbfd;
+		--power-tile: #e7e9f1;
+		--power-tile-press: #dcdfea;
+		--power-icon-hover: #3a46ac;
+		--overlay-dim: rgba(240, 242, 246, 0.55);
+		--overlay-dim-blur: rgba(240, 242, 246, 0.4);
+		--lock-curtain: #0c0d10;
+		--scrollbar-thumb: rgba(28, 31, 38, 0.55);
+	}
+}
+
+/* The bar draws nothing itself. The capsules stand on its lower edge, where the
+   panel joins its button, and leave 6 px of wallpaper above. */
+bar {
+	background: transparent;
+	color: var(--fg);
+	font-size: 13px;
+	padding: 6px 8px 0 8px;
+}
+
+icon {
+	font-size: 15px;
+}
+
+zone,
+zone > widget {
+	height: 100%;
+}
+
+zone {
+	gap: 6px;
+}
+
+/* ---- capsules ---- */
+
+.item,
+box.workspaces {
+	height: 100%;
+	border-radius: 14px;
+	background: var(--seg);
+}
+
+.item {
+	padding: 0 12px;
+}
+
+/* The PC's state is one capsule; its parts light up under the pointer. */
+zone#right {
+	gap: 0;
+	padding: 0 4px;
+	border-radius: 14px;
+	background: var(--seg);
+}
+
+zone#right > widget > .item {
+	height: 22px;
+	padding: 0 8px;
+	border-radius: 11px;
+	background: transparent;
+}
+
+zone#right > widget > .item.button:hover {
+	background: var(--hover);
+}
+
+zone#right > widget > .item.button:active {
+	background: var(--press);
+}
+
+/* ---- workspaces ---- */
+
+box.workspaces {
+	gap: 2px;
+	padding: 0 3px;
+}
+
+.ws {
+	min-width: 24px;
+	padding: 0 8px;
+	background: transparent;
+}
+
+.ws.empty {
+	color: var(--muted);
+}
+
+.ws.button:hover {
+	background: var(--hover);
+}
+
+.ws.visible {
+	background: var(--hover);
+}
+
+.ws.focused {
+	background: var(--raised);
+	color: var(--accent-text);
+}
+
+.ws.focused.button:hover {
+	background: var(--raised-hover);
+}
+
+/* ---- media, clock, date ---- */
+
+.item.media image.app-icon {
+	width: 16px;
+	height: 16px;
+}
+
+/* `progress = true`: a thin line along the lower edge. */
+.item.media.with-progress {
+	flex-direction: column;
+	align-items: start;
+	gap: 0;
+}
+
+.item.media .media-main {
+	height: 28px;
+	gap: 6px;
+	align-items: center;
+	flex-shrink: 0;
+}
+
+.item.media.with-progress .media-main {
+	margin-bottom: -2px;
+}
+
+.item.media .progress {
+	height: 2px;
+	border-radius: 1px;
+	background: var(--accent-line);
+}
+
+.item.clock,
+.item.date {
+	overflow: hidden;
+	justify-content: center;
+	transition: background-color 120ms ease-out, width 160ms ease-out;
+}
+
+.item.clock .value,
+.item.date .value {
+	flex-shrink: 0;
+}
+
+.item.clock {
+	font-weight: 600;
+}
+
+/* ---- the button of the panel ---- */
+
+/* It widens to a strip and the panel opens out of its lower edge. */
+.item.dashboard {
+	width: 40px;
+	padding: 0;
+	justify-content: center;
+	color: var(--accent-text);
+	transition: background-color 120ms ease-out, width 180ms ease-in-out;
+}
+
+.item.dashboard icon {
+	font-size: 17px;
+}
+
+.item.dashboard.button:hover {
+	color: var(--accent-text);
+}
+
+.item.dashboard:open {
+	width: 500px;
+	border-radius: 14px 14px 0 0;
+	background: var(--panel);
+	transition: background-color 120ms ease-out, width 200ms ease-out;
+}
+
+/* ---- panels ---- */
+
+popup.panel {
+	border-radius: 14px;
+}
+
+popup.dashboard {
+	border-radius: 0 0 14px 14px;
+}
+
+/* The power menu: four rounded cards side by side. */
+.power-row {
+	gap: 16px;
+}
+
+.power-btn,
+.power-btn.b1,
+.power-btn.b2,
+.power-btn.b3,
+.power-btn.b4,
+popup.power:open .power-btn,
+popup.power:open .power-btn.b4 {
+	width: 150px;
+	margin: 0;
+	border-radius: 28px;
+	background: var(--power-fill-1);
+	clip-path: none;
+}
+
+.power-btn.b1 .tile,
+.power-btn.b2 .tile,
+.power-btn.b3 .tile {
+	margin-left: 0;
+}
+
+.power-btn .tile {
+	border-radius: 22px;
+}
+
+.power-btn.b1 icon,
+.power-btn.b2 icon,
+.power-btn.b3 icon,
+.power-btn.b4 icon {
+	font-size: 60px;
+}

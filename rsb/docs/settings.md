@@ -107,7 +107,7 @@ running bar takes it on its pipe (see [Over the pipe](#over-the-pipe)).
 
 | Key | File | Accepted | Written as |
 |---|---|---|---|
-| `preset` | `bar.toml` | one of `default`, `fluent`, `astur-classic`, `glass` | `preset = "fluent"` |
+| `preset` | `bar.toml` | one of `default`, `soft`, `fluent`, `astur-classic`, `glass` | `preset = "fluent"` |
 | `bar.<bar>.position` | `bar.toml` | `top`, `bottom` (any case) | `position = "bottom"` |
 | `bar.<bar>.height` | `bar.toml` | an integer from 16 to 128 (logical px) | `height = 40` |
 | `bar.<bar>.floating` | `bar.toml` | `true` or `false` | `floating = true` |
@@ -323,7 +323,7 @@ starts nothing, and `setup` is never called. A module that takes longer than
 
 ```json
 {"contract":1,"ok":true,"kind":"schema","config_version":1,
- "keys":[{"key":"preset","file":"bar.toml","type":"choice","label":"Preset","help":"...","values":["default","fluent","astur-classic","glass"],"default":"default"},
+ "keys":[{"key":"preset","file":"bar.toml","type":"choice","label":"Preset","help":"...","values":["default","soft","fluent","astur-classic","glass"],"default":"default"},
          {"key":"bar.*.height","file":"bar.toml","type":"int","min":16,"max":128,"unit":"logical px","default":36},
          {"key":"bar.*.left","file":"bar.toml","type":"zone","max_items":64,"label":"Left zone","help":"...","default":["workspaces","title"]},
          {"key":"color.accent","file":"style.css","type":"color","schemes":["dark","light"]}],

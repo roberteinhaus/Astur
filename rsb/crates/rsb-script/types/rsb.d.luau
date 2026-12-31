@@ -252,6 +252,8 @@ export type Workspace = {
     has_windows: boolean,
     --- number of windows
     window_count: number,
+    --- image key of each program's icon, one per program in window order, when known
+    apps: {string}?,
 }
 
 --- An audio output or input device

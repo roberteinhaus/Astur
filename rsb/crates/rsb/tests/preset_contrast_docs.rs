@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The authoring guide documents the preset metadata, the limit of the
 //! contrast checks and the widget `about` table, and what it shows parses.
 
@@ -64,7 +65,7 @@ fn the_template_and_every_preset_sheet_point_to_the_colours_block() {
         template
             .contains("If the colours block made by rsb settings is at the end of this file, change the accent there.")
     );
-    for name in ["default", "fluent", "glass", "astur-classic"] {
+    for name in ["default", "soft", "fluent", "glass", "astur-classic"] {
         let css = std::fs::read_to_string(root.join(format!("presets/{name}.css"))).unwrap();
         let header = &css[..css.find("*/").expect("a header comment")];
         assert!(header.contains("colours block made by rsb settings"), "{name}.css header");

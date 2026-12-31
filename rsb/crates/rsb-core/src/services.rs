@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Services as the rest of the program sees them: ids, events, commands,
 //! and the value shapes. `SERVICE_SCHEMAS` is the one source of truth for
 //! each service's fields: the services crate's values are checked against
@@ -394,6 +395,7 @@ pub static SERVICE_TYPES: &[TypeSchema] = &[
             f("visible", "boolean", "shown on its monitor"),
             f("has_windows", "boolean", "at least one window"),
             f("window_count", "number", "number of windows"),
+            f("apps", "{string}?", "image key of each program's icon, one per program in window order, when known"),
         ],
     },
     TypeSchema {

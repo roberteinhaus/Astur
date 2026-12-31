@@ -22,7 +22,7 @@ pub const CONFIG_VERSION: i64 = 1;
 /// Preset used when `preset` is not set.
 pub const DEFAULT_PRESET: &str = "default";
 /// Presets shipped inside the binary.
-pub const BUILTIN_PRESETS: &[&str] = &["default", "fluent", "astur-classic", "glass"];
+pub const BUILTIN_PRESETS: &[&str] = &["default", "soft", "fluent", "astur-classic", "glass"];
 
 /// The name of a preset of the user's own, `presets\<name>.toml` in the
 /// config folder: lower-case letters, digits and `-`, at most 32. A built-in

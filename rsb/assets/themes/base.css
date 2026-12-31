@@ -1,3 +1,4 @@
+/* Modified by Robert Einhaus in 2026 (fork of Page011/Astur). */
 /* The structure every preset builds on: spacing, icon and text sizes, the
    states widgets mark with classes, and the error plate. Colours come from
    custom properties (--fg, --muted, --warn, ...) with fallbacks, so a bar
@@ -72,6 +73,19 @@ box.workspaces {
 
 .ws.focused {
 	font-weight: 600;
+}
+
+/* A workspace that shows its programs: quieter while it is not on screen. */
+.ws.apps {
+	gap: 5px;
+}
+
+.ws.occupied .app-icon {
+	opacity: 0.65;
+}
+
+.ws .more {
+	font-size: 11px;
 }
 
 /* States a widget puts on its own root element. */

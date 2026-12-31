@@ -33,7 +33,7 @@ change.
 
 ```toml
 config_version = 1          # must be 1 when present
-preset = "default"          # default | fluent | astur-classic | glass
+preset = "default"          # default | soft | fluent | astur-classic | glass
 
 [[bar]]                     # zero or more; none written = the preset's bars
 name = "main"               # a-z 0-9 _ -, at most 32; also the name for: rsb toggle main
@@ -109,7 +109,7 @@ battery shows a plug on a PC without a battery.
 
 | Widget | Options (default) | Behaviour |
 |---|---|---|
-| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). Needs `control = workspaces` |
+| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"`, `icons = 0` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). `icons = 4` puts the icon of each program with a window there after the label, one per program, up to four, then `+2` for the rest (Astur and GlazeWM; the pill gets the class `apps`). Needs `control = workspaces` |
 | `title` | `max_width = 360`, `show_process = false` | the focused window's title with an ellipsis; empty on the desktop. Needs `read = window` |
 | `clock` | `format = "HH:mm"`, `alt_format = "ddd d MMM HH:mm:ss"`, `hover_format = ""`, `timezone = "local"` | a click swaps to `alt_format` (set it to `""` to turn that off); `hover_format` is what the clock shows while the pointer is over it (`"HH:mm:ss"`), and the seconds only tick while it does; ticks on the boundary of the format's finest unit, and at once after sleep or a clock change |
 | `date` | `format = "ddd d MMM"`, `hover_format = ""`, `timezone = "local"`, `popup = false` | `hover_format` is the long form shown while hovered (`"dddd d MMMM, yyyy"`); ticks once an hour. `popup = true` makes a click open a month calendar (the popup named `calendar`: today in the accent colour, the wheel and the arrow buttons change the month) |
@@ -163,6 +163,7 @@ a typo shows. Time formats are described under `rsb.time.format`.
 | Preset | What it is |
 |---|---|
 | `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them |
+| `soft` | quiet rounded capsules with 6 px of wallpaper above, Segoe UI 13 px, Fluent icons, one soft accent, the programs of each workspace as icons, the PC's state in one capsule on the right. The same panels as `default`, rounded; the middle capsule widens into the dashboard |
 | `fluent` | full width, translucent, dark or light with Windows, Segoe UI 13 px, Fluent icons, accent pills for workspaces: the first default look, kept under its own name |
 | `astur-classic` | Astur's own bar: height 28, Segoe UI at 14 px, Astur's dark (`#C0CAF5` on `#1A1B26`, accent `#66AAFF`) and light (`#1B1E24` on `#ECEEF2`, accent `#336382`) colours, semibold text, workspaces left, title in the middle, `cpu memory volume battery clock` right, text labels `CPU`, `RAM`, `VOL`, `BAT` instead of icons (`VOL MUTE` while muted), square 34 px workspace pills with no gap and no outline, 16 px between widgets, 8 px at the edges. Differences that remain: the dark palette is the base and the light one follows the Windows theme (Astur's own default is dark unless its theme setting says otherwise); the title is centred on the bar, not in the space left between the zones; Astur's layout indicator has no RSB widget and is left out. Astur's "inactive" colour is below 4.5:1 contrast, so empty workspace labels use a lighter or darker shade |
 | `glass` | floating (margin 8, radius 12), acrylic backdrop with a translucent fallback colour, each zone a pill, no shadow on the bar (the window edge would cut it) |
@@ -181,6 +182,9 @@ accent (`--accent`, `--accent-fg`, `--accent-text` for text on a tinted row,
 `--tile-hover`, `--scrollbar-thumb`, the power overlay's fills and dim), each
 once for dark and once for light, and `--d`, the depth of a chevron point
 (13 px). Change a colour in your `style.css` by setting the property there.
+
+`soft` has `--seg` for its capsules (`--raised` for the workspace you are on,
+`--hover`, `--press`) and the same popup colours as `default`.
 
 Every preset sets the same six accent tokens on `:root`, so one accent works on
 all of them and survives a preset switch: `--accent` (fills, the focused

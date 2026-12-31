@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `rsb render`: draws the bar to a PNG without a window. The same engine
 //! runs (script thread, services hub) with sample values, or with `--live`
 //! the real ones; the scene and renderer are the ones the bar uses.
@@ -26,7 +27,9 @@ use crate::fonts::{self, FontRegistry};
 use crate::gate::{self, Gate};
 use crate::icons::BundledIcons;
 use crate::images::Kind;
+use crate::msg::UiMsg;
 use crate::plan::{BarPlan, InstanceTable, build_instances};
+use crate::service_images::ServiceImages;
 use crate::stats::Stats;
 use crate::{assets, cfgload, engine, images, logger, paths};
 
@@ -176,6 +179,7 @@ pub fn draw(config_dir: &Path, built: &Built, o: &RenderOpts) -> Result<Drawn, S
     let insts = build_instances(&config, std::slice::from_ref(&plan), &[o.scale], &mut table).remove(0);
 
     let (tx, rx) = channel::<ScriptOut>();
+    let (image_tx, image_rx) = channel::<UiMsg>();
     let world = (!o.live).then(|| {
         let w = FakeWorld::with_sample_values_at(o.now.map_or(crate::stats::wall_ms() as i64, |t| t.to_epoch_ms()));
         // The sample load moves only in a render told to wait for it: any other
@@ -195,7 +199,7 @@ pub fn draw(config_dir: &Path, built: &Built, o: &RenderOpts) -> Result<Drawn, S
             test_stall: None,
             // Every render records commands; only the fakes take them.
             gate: Some(Gate::new(gate::select_render(o.live), Arc::new(Stats::off()))),
-            images: None,
+            images: Some(engine::ImageRoute { tx: image_tx, wake: Arc::new(rsb_core::wake::NoWake) }),
             observe: None,
             offline: true,
             no_io: o.no_io,
@@ -282,6 +286,13 @@ pub fn draw(config_dir: &Path, built: &Built, o: &RenderOpts) -> Result<Drawn, S
                     scene.image_failed(&path);
                 }
             }
+        }
+    }
+    // Icons the services made, after the trees that show them.
+    for msg in image_rx.try_iter() {
+        if let UiMsg::ServiceImage { key, image } = msg {
+            let (w, h) = ServiceImages::default().add(&mut renderer, Arc::clone(&key), &image);
+            scene.set_image_size(&key, w, h);
         }
     }
     for (id, plate) in &got.plates {

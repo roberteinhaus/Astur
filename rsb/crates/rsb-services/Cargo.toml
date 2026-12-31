@@ -1,3 +1,4 @@
+# Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 [package]
 name = "rsb-services"
 description = "Data sources (system, battery, audio, network, media, window, workspaces) and script I/O (exec, files, HTTP), each off the UI thread."
@@ -48,7 +49,9 @@ features = [
     "Win32_Networking_WinSock",
     "Win32_Security",
     "Win32_Security_Authorization",
+    "Win32_Storage_EnhancedStorage",
     "Win32_Storage_FileSystem",
+    "Win32_Storage_Packaging_Appx",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Diagnostics_ToolHelp",

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The files inside the binary (everything under `assets/`) and the widget
 //! source store the script thread reads from: built-ins from here, user
 //! widgets from the config folder.
@@ -52,8 +53,19 @@ pub fn preset_css(name: &str) -> Option<&'static str> {
     if name.contains(['/', '\\', '.']) {
         return None;
     }
-    file(&format!("presets/{name}.css"))
+    let joined = PANEL_PRESETS.iter().position(|p| *p == name).map(|i| WITH_PANELS[i].as_str());
+    joined.or_else(|| file(&format!("presets/{name}.css")))
 }
+
+/// The presets with the dashboard and the other panels: `themes/panels.css`,
+/// then their own sheet, as one file.
+const PANEL_PRESETS: [&str; 2] = ["default", "soft"];
+static WITH_PANELS: LazyLock<[String; 2]> = LazyLock::new(|| {
+    PANEL_PRESETS.map(|name| {
+        let own = file(&format!("presets/{name}.css")).unwrap_or_default();
+        format!("{}\n{own}", file("themes/panels.css").unwrap_or_default())
+    })
+});
 
 /// A preset's TOML: a built-in one, else the user's own
 /// `presets\<name>.toml` in `dir`. None: no such preset (or it cannot be read).

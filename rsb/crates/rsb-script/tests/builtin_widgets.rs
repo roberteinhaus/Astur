@@ -1368,7 +1368,7 @@ fn the_luau_command_splitter_agrees_with_the_one_that_grants_the_program() {
 
 // ---------------------------------------------------------------- presets and templates
 
-const PRESETS: [&str; 4] = ["default", "fluent", "astur-classic", "glass"];
+const PRESETS: [&str; 5] = ["default", "soft", "fluent", "astur-classic", "glass"];
 
 fn asset_text(rel: &str) -> String {
     std::fs::read_to_string(assets().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
@@ -1390,6 +1390,11 @@ fn load_preset(name: &str) -> Config {
 fn preset_sheet(name: &str) -> Arc<Stylesheet> {
     let (mut sheet, diags) = Stylesheet::parse(&asset_text("themes/base.css"), "base.css");
     assert!(diags.is_empty(), "base.css: {diags:?}");
+    if ["default", "soft"].contains(&name) {
+        let (panels, diags) = Stylesheet::parse(&asset_text("themes/panels.css"), "panels.css");
+        assert!(diags.is_empty(), "panels.css: {diags:?}");
+        sheet.append(panels);
+    }
     let (preset, diags) = Stylesheet::parse(&asset_text(&format!("presets/{name}.css")), &format!("{name}.css"));
     assert!(diags.is_empty(), "{name}.css: {diags:?}");
     assert!(preset.imports().is_empty());
@@ -2769,7 +2774,7 @@ fn the_default_bar_follows_the_numeric_spec() {
     }
     // Groups: the left one starts 10 px in, the right one ends 7 px before the edge.
     near(seg("workspaces").x, 10.0, 1.0, "workspaces left");
-    near(seg("workspaces").x + seg("workspaces").w, 178.0, 1.0, "workspaces right (box 10..178)");
+    near(seg("workspaces").x + seg("workspaces").w, 161.0, 1.0, "workspaces right (box 10..161)");
     near(seg("record").x + seg("record").w, 1913.0, 0.0, "the record circle ends at x 1913");
     // Overlap of 13 inside a group, none between groups.
     let right = |c: &str| seg(c).x + seg(c).w;
@@ -2791,10 +2796,10 @@ fn the_default_bar_follows_the_numeric_spec() {
     near(seg("status").w, 26.0, 0.0, "status sliver");
     near(seg("tray").w, 26.0, 0.0, "tray sliver");
     near(seg("record").w, 26.0, 0.0, "record circle");
-    // Workspace labels: centres 37 / 66.5 / 106.5 / 147.
+    // Workspace labels: one digit is 8.4 px, so centres 37 / 66.5 / 98 / 130.
     let labels: Vec<RectF> = nodes.iter().filter(|n| has_class(n, "ws")).map(|n| n.rect).collect();
     assert_eq!(labels.len(), 4);
-    for (l, want) in labels.iter().zip([37.0, 66.5, 106.5, 147.0]) {
+    for (l, want) in labels.iter().zip([37.0, 66.5, 98.0, 130.0]) {
         near(l.x + l.w / 2.0, want, 2.0, "label centre");
     }
     // Media: the content starts 21 px from the box edge; the progress line is 3 px tall on the bottom edge,
@@ -2897,7 +2902,8 @@ fn shapes_follow_the_position_in_the_left_group_and_a_missing_widget_leaves_no_h
 
 #[test]
 fn the_default_sheet_has_no_endless_animation_and_a_resting_bar_is_settled() {
-    let sheet_text = asset_text("presets/default.css") + &asset_text("themes/base.css");
+    let sheet_text =
+        asset_text("presets/default.css") + &asset_text("themes/panels.css") + &asset_text("themes/base.css");
     assert!(!sheet_text.contains("infinite"), "no infinite animation");
     assert!(!sheet_text.contains("animation"), "the default look uses transitions only");
     let mut l = Live::new(pinned_events(true, false), true);
@@ -3261,6 +3267,48 @@ fn workspaces_text_style_marks_the_active_label_and_pills_stay_the_default() {
 }
 
 #[test]
+fn workspaces_show_one_icon_per_program_up_to_the_limit() {
+    let mut h = bench();
+    h.start_specs(vec![
+        Harness::spec(1, "workspaces"),
+        Harness::spec_with(2, "workspaces#icons", &[("icons", Value::Int(2))]),
+    ]);
+    let entry = |name: &str, focused: bool, apps: &[&str]| {
+        let mut e = ws_entry(name, focused, focused, apps.len() as i64);
+        if let Value::Map(m) = &mut e {
+            let keys = apps.iter().map(|a| s(&format!("rsb-image:workspaces/{a}"))).collect();
+            m.insert("apps".into(), Value::List(keys));
+        }
+        e
+    };
+    let state = |list: Vec<Value>| {
+        let monitor = map(&[("index", Value::Int(0)), ("name", s("m0")), ("workspaces", Value::List(list))]);
+        let model =
+            map(&[("provider", s("glazewm")), ("connected", b(true)), ("monitors", Value::List(vec![monitor]))]);
+        ok(ServiceId::Workspaces, model)
+    };
+    let icons = |h: &Harness| -> Vec<Vec<String>> {
+        let pills = h.root(2).unwrap().children.iter();
+        pills
+            .map(|p| p.children.iter().filter_map(|c| c.image.as_ref()).map(|i| i.path.to_string()).collect())
+            .collect()
+    };
+    // The third workspace comes from a window manager that does not name its programs.
+    let list = vec![entry("1", true, &["a"]), entry("2", false, &["a", "b", "c", "d"]), ws_entry("3", false, false, 1)];
+    send_all(&mut h, vec![state(list)]);
+    let key = |a: &str| format!("rsb-image:workspaces/{a}");
+    assert_eq!(icons(&h), vec![vec![key("a")], vec![key("a"), key("b")], vec![]]);
+    assert_eq!(h.texts(2), vec!["1", "2", "+2", "3"], "the rest is counted");
+    assert!(shown(&h, 2).contains("ws.occupied.button.apps("), "{}", shown(&h, 2));
+    assert_eq!(h.texts(1), vec!["1", "2", "3"], "off unless asked for");
+    // A window moves: only the programs change.
+    let list = vec![entry("1", true, &["a", "b"]), entry("2", false, &["c", "d"]), ws_entry("3", false, false, 0)];
+    send_all(&mut h, vec![state(list)]);
+    assert_eq!(icons(&h), vec![vec![key("a"), key("b")], vec![key("c"), key("d")], vec![]]);
+    assert_eq!(h.texts(2), vec!["1", "2", "3"]);
+}
+
+#[test]
 fn the_default_preset_follows_the_design() {
     let default = load_preset("default");
     let bar = &default.bars[0];
@@ -3272,7 +3320,7 @@ fn the_default_preset_follows_the_design() {
     assert_eq!((bar.height, bar.floating, bar.reserve), (36, false, true));
     let opt = |w: &str, k: &str| default.widgets[w].values[k].value.clone();
     assert_eq!(opt("workspaces", "style"), s("text"));
-    assert_eq!(opt("workspaces", "active_format"), s("-{label}-"));
+    assert_eq!(opt("workspaces", "icons"), Value::Int(4));
     assert_eq!(opt("workspaces", "hide_empty"), b(false));
     assert_eq!(opt("media", "format"), s("{title} - {artist}"));
     assert_eq!(opt("media", "max_width"), Value::Int(320));

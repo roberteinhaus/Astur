@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The colour pairs each preset lists in `[about.contrast]` cover the colours
 //! its style sheet draws with: every custom property used as a text, icon,
 //! border or outline colour is a foreground of some pair, and every one used
@@ -9,7 +10,7 @@ use std::collections::BTreeSet;
 use rsb_app::assets;
 use rsb_core::preset::{About, parse_about, split_pair_line, surface_layers};
 
-const PRESETS: [&str; 4] = ["default", "fluent", "glass", "astur-classic"];
+const PRESETS: [&str; 5] = ["default", "soft", "fluent", "glass", "astur-classic"];
 
 /// Properties whose colour is read against a fill: text and icons, and the rings
 /// and outlines of `line` pairs. A plain `border` shorthand is decoration.
