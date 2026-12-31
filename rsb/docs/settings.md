@@ -181,7 +181,7 @@ as `\u` escapes.
 | `files.<file>.hash` | The file's version: `fnv1a64:` and 16 hex digits of the raw bytes (a byte order mark included), or `none` for a file that does not exist. Null when the file could not be read. Send it back as `--expect`. |
 | `files.<file>.error` | Null, or `{"at":"bar.toml:7:3","message":"..."}` when the file does not parse (`at` is `file:line:column`). |
 | `files.<file>.edited_by_hand` | The file differs from what settings last wrote there. False when settings never wrote it. |
-| `files.<file>.last_good` | A copy of the file that loaded clean is kept, so `restore` can run. |
+| `files.<file>.last_good` | The saved copy passes the same check as `restore`. An empty file is valid; a damaged copy is not. |
 | `preset` | `{value, source, at}` for the preset `bar.toml` picks, even one that cannot be used (an unknown name runs as `default` with a warning; for one of your own that does not load, the bar keeps its last good version); null when `bar.toml` does not parse. |
 | `bars` | One entry per bar (or the one named by `--bar`); null when `bar.toml` does not parse. |
 | `bars[].name`, `bars[].index` | The bar's name and its position in the list. |
