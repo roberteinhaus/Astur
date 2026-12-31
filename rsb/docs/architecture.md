@@ -187,7 +187,9 @@ once a minute, on the minute.
 
 A file save: the watch thread sees the change, waits 25 ms for more, and the
 config reader reads and parses the changed file off the UI thread and sends
-the result. A broken file
+the result. To ignore duplicate notices, the reader checks the files in a
+bounded folder scan plus any imports outside it, including missing imports.
+A broken file
 keeps the last good version in effect and puts a plate on the bar
 (`RSB ERROR - style.css:12:5 unknown property 'colr'`); fixing it removes the
 plate. A changed widget file reloads only the widgets that use it. A file that cannot be read (over 1 MiB, locked for good) leaves the old copy running and is logged.
