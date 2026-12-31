@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Runtime configuration: the `Config` struct, its documented-default file
 //! templates, and the key/value parser. No Win32 — pure data and string work.
 
@@ -3122,8 +3123,10 @@ pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 
     let path = match std::fs::canonicalize(path) {
         Ok(p) => p,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
-        Err(e) => return Err(e),
+        // Never replace a symlink whose target could not be resolved.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound && path.is_symlink() => return Err(e),
+        // Missing, or on a volume (some RAM disks) that cannot resolve paths.
+        Err(_) => path.to_path_buf(),
     };
     let mut tmp = path.as_os_str().to_owned();
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
