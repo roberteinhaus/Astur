@@ -70,7 +70,7 @@ Alt is Left Alt. Change it in Settings > Shortcuts.
 | Alt+Y | Next layout |
 | Alt+F | Float / tile the window |
 | Alt+W | Close the window |
-| Alt+1 ... Alt+0 | Workspace 1 to 10 (with Shift: take the window along) |
+| Alt+1 ... Alt+0 | Workspace 1 to 10 (with Shift: take the window along). The same key again goes back |
 
 Every other key and option is in Settings, and commented in `astur.conf`.
 

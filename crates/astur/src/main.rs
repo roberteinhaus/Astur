@@ -2696,9 +2696,15 @@ enum Cmd {
     SwapDir(i32),
     PromoteMaster,
     ResizeMaster(f32),
+    /// A workspace key: there, or back when already there (`or_back`).
     Switch(usize),
+    /// IPC `switch`: there, however often a script says so.
+    GoTo(usize),
     YasbFocus(yasb::Focus),
+    /// As Switch, with the focused window.
     MoveToWs(usize),
+    /// As GoTo, with the focused window.
+    SendTo(usize),
     ToggleTiling,
     ToggleFloat,
     CloseFocused,
@@ -2802,8 +2808,10 @@ impl Cmd {
             Cmd::PromoteMaster => "PromoteMaster",
             Cmd::ResizeMaster(_) => "ResizeMaster",
             Cmd::Switch(_) => "Switch",
+            Cmd::GoTo(_) => "GoTo",
             Cmd::YasbFocus(_) => "YasbFocus",
             Cmd::MoveToWs(_) => "MoveToWs",
+            Cmd::SendTo(_) => "SendTo",
             Cmd::ToggleTiling => "ToggleTiling",
             Cmd::ToggleFloat => "ToggleFloat",
             Cmd::CloseFocused => "CloseFocused",
@@ -5004,6 +5012,9 @@ struct Monitor {
     gaps: [i32; 4],  // outer gap per edge (top, right, bottom, left), set by reserve_bar
     workspaces: Vec<Workspace>,
     active: usize, // index of the currently-shown workspace
+    /// The (HMONITOR, local workspace) the focus came from when it last got to
+    /// the shown workspace: where its key goes back to. Not persisted.
+    back: Option<(isize, usize)>,
 }
 
 impl Monitor {
@@ -5020,6 +5031,7 @@ impl Monitor {
             gaps: [0; 4],
             workspaces,
             active: 0,
+            back: None,
         }
     }
 
@@ -5122,13 +5134,44 @@ impl Manager {
         }
     }
 
+    /// The focused (HMONITOR, local workspace), for `note_back`.
+    fn place(&self) -> (isize, usize) {
+        let (mi, a, _) = self.focused();
+        (self.monitors.get(mi).map_or(0, |m| m.hmon), a)
+    }
+
+    /// After every command: if it moved the focus off workspace `from`, that is
+    /// the one to go back to. Per monitor only a switch on the same monitor
+    /// counts, and `switch_plain` notes those.
+    fn note_back(&mut self, from: (isize, usize)) {
+        if self.cfg.per_monitor || self.place() == from {
+            return;
+        }
+        if let Some(m) = self.monitors.get_mut(self.focused_mon) {
+            m.back = Some(from);
+        }
+    }
+
+    /// Where the key of workspace `to` goes: there, or back to where the focus
+    /// came from when `to` has it already (`workspace_back_and_forth`).
+    fn or_back(&self, to: (usize, usize)) -> (usize, usize) {
+        let (mi, a, _) = self.focused();
+        if !self.cfg.workspace_back_and_forth || to != (mi, a) {
+            return to;
+        }
+        let back = self.monitors.get(mi).and_then(|m| m.back);
+        back.and_then(|(hmon, ws)| Some((self.mon_by_hmon(hmon)?, ws)))
+            .filter(|&(mi, ws)| ws < self.monitors[mi].workspaces.len())
+            .unwrap_or(to)
+    }
+
     /// Where `cmd` would switch, resolved exactly as `process` resolves a
     /// Switch / BarCycle, but against a virtual focused monitor `focus` and,
     /// once a burst is under way, its monitor and virtual active workspace
     /// `on`. Pure: reads the model only.
     fn switch_step(&self, cmd: &Cmd, focus: usize, on: Option<(usize, usize)>) -> SwitchStep {
         let (mi, ws) = match *cmd {
-            Cmd::Switch(i) => {
+            Cmd::Switch(i) | Cmd::GoTo(i) => {
                 if i >= self.cfg.workspaces || self.monitors.is_empty() {
                     return SwitchStep::NoOp;
                 }
@@ -5136,7 +5179,15 @@ impl Manager {
                 if mi >= self.monitors.len() || local >= self.monitors[mi].workspaces.len() {
                     return SwitchStep::NoOp;
                 }
-                (mi, local)
+                match on {
+                    _ if matches!(cmd, Cmd::GoTo(_)) => (mi, local),
+                    None => self.or_back((mi, local)),
+                    // The key again goes back, which takes the first press done.
+                    Some(at) if at == (mi, local) && self.cfg.workspace_back_and_forth => {
+                        return SwitchStep::Stop;
+                    }
+                    Some(_) => (mi, local),
+                }
             }
             Cmd::BarCycle(hmon, d) => {
                 let Some(mi) = self.mon_by_hmon(hmon) else {
@@ -6841,11 +6892,11 @@ unsafe fn ipc_dispatch(line: &str) -> String {
     };
     match command.as_str() {
         "switch" => match one_based() {
-            Some(index) => push_cmd(Cmd::Switch(index)),
+            Some(index) => push_cmd(Cmd::GoTo(index)),
             None => return "error expected: switch <workspace>\n".to_string(),
         },
         "move" => match one_based() {
-            Some(index) => push_cmd(Cmd::MoveToWs(index)),
+            Some(index) => push_cmd(Cmd::SendTo(index)),
             None => return "error expected: move <workspace>\n".to_string(),
         },
         "focus_next" => push_cmd(Cmd::FocusDir(1)),
@@ -12502,6 +12553,7 @@ unsafe fn switch_plain(mgr: &mut Manager, mi: usize, old: usize, n: usize) {
         }
     }
     mgr.monitors[mi].active = n;
+    mgr.monitors[mi].back = Some((mgr.monitors[mi].hmon, old));
     {
         let ws = &mgr.monitors[mi].workspaces[n].windows;
         for &h in ws.iter() {
@@ -14229,18 +14281,13 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             }
             retile_monitor(mgr, mi);
         }
-        Cmd::Switch(i) => {
-            if i >= mgr.cfg.workspaces || mgr.monitors.is_empty() {
-                return;
+        Cmd::Switch(_) | Cmd::GoTo(_) => {
+            if let SwitchStep::To(mi, ws) = mgr.switch_step(&cmd, mgr.focused_mon, None) {
+                show_workspace(mgr, mi, ws);
             }
-            let (mi, local) = mgr.global_to_ml(i);
-            if mi >= mgr.monitors.len() || local >= mgr.monitors[mi].workspaces.len() {
-                return;
-            }
-            show_workspace(mgr, mi, local);
         }
         Cmd::YasbFocus(focus) => yasb::focus_workspace(mgr, focus),
-        Cmd::MoveToWs(i) => {
+        Cmd::MoveToWs(i) | Cmd::SendTo(i) => {
             if i >= mgr.cfg.workspaces || !mgr.tiling || mgr.monitors.is_empty() {
                 return;
             }
@@ -14250,9 +14297,12 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if h == 0 {
                 return;
             }
-            let (to_mi, to_local) = mgr.global_to_ml(i);
+            let (mut to_mi, mut to_local) = mgr.global_to_ml(i);
             if to_mi >= mgr.monitors.len() || to_local >= mgr.monitors[to_mi].workspaces.len() {
                 return;
+            }
+            if matches!(cmd, Cmd::MoveToWs(_)) {
+                (to_mi, to_local) = mgr.or_back((to_mi, to_local));
             }
             if to_mi == from_mi && to_local == from_a {
                 return;
@@ -20494,7 +20544,7 @@ fn manager_loop(cfg: Config) {
             // N full switches each with a capture, an overlay handshake and
             // two workspaces of cross-process show/hide (SWITCH-17). Model
             // reads only while CMDQ is held; the switch runs after unlocking.
-            let burst = if matches!(c, Cmd::Switch(_) | Cmd::BarCycle(..)) {
+            let burst = if matches!(c, Cmd::Switch(_) | Cmd::GoTo(_) | Cmd::BarCycle(..)) {
                 let (target, folded) = mgr.fold_switches(&c, &mut q);
                 (folded > 0).then_some((target, folded))
             } else {
@@ -20518,6 +20568,7 @@ fn manager_loop(cfg: Config) {
         // #19.1: what the tail compares against to owe a border pass.
         let styled_before = STYLED_FOCUS.load(Ordering::Relaxed);
         let focus_before = mgr.focused();
+        let place_before = mgr.place();
         let foreground = matches!(cmd, Cmd::Focused(_));
         let accent = matches!(cmd, Cmd::AccentChanged);
         // Per-command probe: time in `process` and in the fixed tail (styles,
@@ -20554,6 +20605,7 @@ fn manager_loop(cfg: Config) {
             }
         }
         let t1 = probe.map(|_| Instant::now());
+        mgr.note_back(place_before);
         strip_after_command(&mut mgr);
         unsafe {
             claim_empty_focus(&mgr, focus_before);
@@ -29113,6 +29165,76 @@ mod tests {
         assert_eq!(
             mgr.fold_switches(&Cmd::BarCycle(hm, 1), &mut rest),
             (Some((0, 2)), 1)
+        );
+    }
+
+    // ---- the same workspace key again goes back -----------------------------
+
+    /// One workspace command against the model, as the manager loop runs it.
+    fn press(mgr: &mut Manager, cmd: Cmd) -> (usize, usize) {
+        let from = mgr.place();
+        if let SwitchStep::To(mi, ws) = mgr.switch_step(&cmd, mgr.focused_mon, None) {
+            mgr.focused_mon = mi;
+            mgr.monitors[mi].active = ws;
+        }
+        mgr.note_back(from);
+        let (mi, ws, _) = mgr.focused();
+        (mi, ws)
+    }
+
+    #[test]
+    fn the_same_workspace_key_again_goes_back_and_forth() {
+        let mut mgr = five_workspaces();
+        assert_eq!(press(&mut mgr, Cmd::Switch(0)), (0, 0), "nowhere to go yet");
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 1));
+        // Alt+Shift+2 on workspace 2 resolves the same way.
+        assert_eq!(mgr.or_back((0, 1)), (0, 0));
+        assert_eq!(mgr.or_back((0, 3)), (0, 3), "another workspace's key");
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 0));
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 1));
+        // A script's `switch 2` stays, and does not change where back is.
+        assert_eq!(press(&mut mgr, Cmd::GoTo(1)), (0, 1));
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 0));
+        mgr.cfg.workspace_back_and_forth = false;
+        assert_eq!(press(&mut mgr, Cmd::Switch(0)), (0, 0));
+    }
+
+    #[test]
+    fn going_back_crosses_monitors_only_with_shared_workspaces() {
+        // Shared: workspace 2 is monitor 1's first.
+        let mut mgr = test_manager(2, 3);
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (1, 0));
+        assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 0));
+        // A screen that is gone, or a workspace that is: stay.
+        for back in [(0xDEAD, 0), (mgr.monitors[1].hmon, 9)] {
+            mgr.monitors[0].back = Some(back);
+            assert_eq!(mgr.or_back((0, 0)), (0, 0));
+        }
+        let mut mgr = test_manager(2, 3);
+        mgr.cfg.per_monitor = true;
+        let from = mgr.place();
+        mgr.focused_mon = 1;
+        mgr.note_back(from);
+        assert_eq!(press(&mut mgr, Cmd::Switch(0)), (1, 0));
+    }
+
+    #[test]
+    fn a_burst_with_the_same_key_twice_still_goes_back() {
+        let mut mgr = five_workspaces();
+        let hm = mgr.monitors[0].hmon;
+        // The second press waits for the first one's switch.
+        let mut rest = queue(vec![Cmd::Switch(1)]);
+        assert_eq!(
+            mgr.fold_switches(&Cmd::Switch(1), &mut rest),
+            (Some((0, 1)), 0)
+        );
+        assert_eq!(rest.len(), 1);
+        // A wheel step behind a press that goes back counts from there.
+        press(&mut mgr, Cmd::Switch(3));
+        let mut rest = queue(vec![Cmd::BarCycle(hm, 1)]);
+        assert_eq!(
+            mgr.fold_switches(&Cmd::Switch(3), &mut rest),
+            (Some((0, 1)), 1)
         );
     }
 
