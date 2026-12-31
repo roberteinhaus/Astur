@@ -6409,7 +6409,7 @@ fn hex_encode(value: &str) -> String {
 }
 
 fn hex_decode(value: &str) -> Option<String> {
-    if !value.len().is_multiple_of(2) {
+    if !value.len().is_multiple_of(2) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..value.len())
@@ -6424,12 +6424,17 @@ fn load_active_state() -> Vec<usize> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+    parse_active_state(&text)
+}
+
+fn parse_active_state(text: &str) -> Vec<usize> {
     text.lines()
         .find_map(|line| line.strip_prefix("active="))
         .map(|values| {
+            // One slot per monitor, even if a value is missing or invalid.
             values
                 .split(',')
-                .filter_map(|value| value.trim().parse::<usize>().ok())
+                .map(|value| value.trim().parse().unwrap_or(0))
                 .collect()
         })
         .unwrap_or_default()
@@ -29236,6 +29241,24 @@ mod tests {
             mon,
             Some(full)
         ));
+    }
+
+    #[test]
+    fn a_bad_history_key_is_skipped_without_slicing_through_a_character() {
+        for key in ["aüb", "f", "zz", "+1", "ff"] {
+            assert_eq!(hex_decode(key), None);
+        }
+        let path = r"C:\Büro\Editor.lnk";
+        assert_eq!(hex_decode(&hex_encode(path)).as_deref(), Some(path));
+    }
+
+    #[test]
+    fn bad_workspace_slots_do_not_shift_later_monitors() {
+        assert_eq!(
+            parse_active_state("version=1\nactive=2,, 4,x,1\n"),
+            [2, 0, 4, 0, 1]
+        );
+        assert!(parse_active_state("version=1\n").is_empty());
     }
 
     // ---- launcher file search (batch 9, LAUNCH-10 / LAUNCH-11) ------------------
