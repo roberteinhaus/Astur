@@ -21,6 +21,10 @@
 local rsb = require("@rsb")
 local text = require("./lib/format")
 
+-- A program on a workspace: its icon, and which one it is from one update to
+-- the next, so an icon that moves is seen moving.
+type App = { icon: string, id: string }
+
 type Pill = {
 	name: string,
 	label: string,
@@ -28,7 +32,7 @@ type Pill = {
 	focused: boolean,
 	visible: boolean,
 	has_windows: boolean,
-	apps: { string },
+	apps: { App },
 }
 
 return rsb.widget {
@@ -71,6 +75,49 @@ return rsb.widget {
 			return monitors
 		end
 
+		-- An icon that left one workspace and the same program's new one on
+		-- another are one icon that moved: it keeps its id.
+		local ids: { [string]: App } = {}
+		local count = 0
+		local function name_apps(list: { Pill })
+			local now: { [string]: App } = {}
+			local fresh: { App } = {}
+			for _, p in list do
+				for i, app in p.apps do
+					local at = p.name .. " " .. app.icon
+					local known = ids[at]
+					if known ~= nil then
+						p.apps[i] = known
+					else
+						table.insert(fresh, app)
+					end
+					now[at] = p.apps[i]
+				end
+			end
+			for _, app in fresh do
+				for at, old in ids do
+					if now[at] == nil and old.icon == app.icon then
+						app.id = old.id
+						ids[at] = nil
+						break
+					end
+				end
+				if app.id == "" then
+					count += 1
+					app.id = "app" .. count
+				end
+			end
+			ids = now
+		end
+
+		local function apps_of(w: any): { App }
+			local out: { App } = {}
+			for _, icon in (if props.icons > 0 then w.apps or {} else {}) do
+				table.insert(out, { icon = icon, id = "" })
+			end
+			return out
+		end
+
 		local function pills(): { Pill }
 			local list: { Pill } = {}
 			for _, m in shown() do
@@ -84,11 +131,12 @@ return rsb.widget {
 							focused = w.focused,
 							visible = w.visible,
 							has_windows = w.has_windows,
-							apps = if props.icons > 0 then w.apps or {} else {},
+							apps = apps_of(w),
 						})
 					end
 				end
 			end
+			name_apps(list)
 			return list
 		end
 
@@ -109,12 +157,25 @@ return rsb.widget {
 					text = if p.focused then text.apply(props.active_format, { label = p.label }) else p.label,
 				},
 			}
-			for i, key in p.apps do
+			for i, app in p.apps do
 				if i > props.icons then
 					table.insert(out, rsb.text { class = "more", text = "+" .. (#p.apps - props.icons) })
 					break
 				end
-				table.insert(out, rsb.image { class = "app-icon", src = key, width = 16, height = 16 })
+				table.insert(
+					out,
+					rsb.image {
+						class = "app-icon",
+						key = app.id,
+						glide = app.id,
+						-- 16 px and the 2 px of room these have around them.
+						src = function(): string
+							return app.icon .. (if rsb.theme.dark then "@dark" else "@light")
+						end,
+						width = 20,
+						height = 20,
+					}
+				)
 			end
 			return out
 		end
@@ -131,6 +192,8 @@ return rsb.widget {
 		local items = rsb.each(pills, function(p: Pill)
 			return rsb.box {
 				class = pill_class(p),
+				-- The highlight slides from the workspace shown before.
+				glide_box = if p.visible or p.focused then "shown" .. p.monitor else nil,
 				on_click = function()
 					workspaces:focus(p.name)
 				end,

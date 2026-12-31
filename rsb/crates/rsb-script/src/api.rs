@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The Luau API, version 1: the one description that both the runtime
 //! bindings and the generated type file (`types/rsb.d.luau`) follow. A name
 //! here is a promise to widget authors; renaming one breaks their files.
@@ -79,7 +80,7 @@ macro_rules! props {
             "on_key: ((KeyEvent) -> ())?, on_scroll: ((ScrollEvent) -> ())?, on_focus: (() -> ())?, on_blur: (() -> ())?, ",
             "tooltip: Reactive<string | Element>?, menu: Reactive<{ MenuItem }>?, focusable: boolean?, autofocus: boolean?, ",
             "disabled: Reactive<boolean>?, checked: Reactive<boolean>?, nav: (\"vertical\" | \"horizontal\" | \"grid\")?, ",
-            "reveal: Reactive<any>?, animate: Reactive<Animate?>?",
+            "reveal: Reactive<any>?, animate: Reactive<Animate?>?, glide: string?, glide_box: string?",
             $own,
             " }"
         )

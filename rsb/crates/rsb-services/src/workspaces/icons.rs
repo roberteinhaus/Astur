@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use rsb_core::fnv::fnv1a64;
-use rsb_core::pixels::IMAGE_KEY_PREFIX;
+use rsb_core::pixels::{IMAGE_KEY_PREFIX, RgbaImage};
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
@@ -82,6 +82,63 @@ fn program_of(hwnd: HWND, pid: u32) -> Program {
     program
 }
 
+/// Added to a key: the picture for a dark bar, and for a light one.
+pub(crate) const FOR_BARS: [(&str, bool); 2] = [("@dark", true), ("@light", false)];
+
+/// The icon with an eighth of its side as room around it. One that would sink
+/// into the bar gets a soft edge there, light on a dark bar and dark on a light
+/// one: most of what shows of it is about as dark, or as light, as the bar.
+pub(crate) fn for_bar(icon: &RgbaImage, dark: bool) -> RgbaImage {
+    let (w, h) = (icon.width as usize, icon.height as usize);
+    let pad = (w.max(h) / 8).max(1);
+    let (cw, ch) = (w + 2 * pad, h + 2 * pad);
+    let (mut shown, mut sunk) = (0u64, 0u64);
+    let mut alpha = vec![0f32; cw * ch];
+    let mut out = vec![0u8; cw * ch * 4];
+    for (i, px) in icon.data.as_chunks::<4>().0.iter().enumerate() {
+        let at = (i / w + pad) * cw + i % w + pad;
+        let [r, g, b, a] = px.map(u64::from);
+        // Premultiplied, so the brightness is a share of the alpha.
+        let bright = (213 * r + 715 * g + 72 * b) / 1000;
+        shown += a;
+        if (dark && bright * 100 < a * 22) || (!dark && bright * 100 > a * 85) {
+            sunk += a;
+        }
+        alpha[at] = a as f32 / 255.0;
+        out[at * 4..at * 4 + 4].copy_from_slice(px);
+    }
+    if sunk * 2 > shown {
+        let reach = pad.div_ceil(2);
+        for _ in 0..2 {
+            alpha = blur(&alpha, cw, 1, cw, ch, reach);
+            alpha = blur(&alpha, 1, cw, ch, cw, reach);
+        }
+        let (tone, strength) = if dark { (255.0, 0.7) } else { (0.0, 0.5) };
+        for (px, edge) in out.as_chunks_mut::<4>().0.iter_mut().zip(alpha) {
+            let under = (2.0 * edge).min(1.0) * strength * (1.0 - f32::from(px[3]) / 255.0);
+            for c in &mut px[..3] {
+                *c = (f32::from(*c) + tone * under).round().min(255.0) as u8;
+            }
+            px[3] = (f32::from(px[3]) + 255.0 * under).round().min(255.0) as u8;
+        }
+    }
+    RgbaImage::new(cw as u32, ch as u32, out).expect("the data fits the size")
+}
+
+/// The mean of `reach` values to either side along lines of `len` values
+/// `step` apart; `lines` of them, `next` apart. Beyond the ends is 0.
+fn blur(from: &[f32], next: usize, step: usize, len: usize, lines: usize, reach: usize) -> Vec<f32> {
+    let mut to = vec![0f32; from.len()];
+    for line in 0..lines {
+        for i in 0..len {
+            let near = i.saturating_sub(reach)..(i + reach + 1).min(len);
+            let sum: f32 = near.map(|k| from[line * next + k * step]).sum();
+            to[line * next + i * step] = sum / (2 * reach + 1) as f32;
+        }
+    }
+    to
+}
+
 /// Loads pictures until the sender is gone. An app id with no entry in the
 /// apps folder falls back to the program file, which always has some icon.
 fn load(jobs: Receiver<(Arc<str>, Program)>, out: Publisher) {
@@ -91,7 +148,12 @@ fn load(jobs: Receiver<(Arc<str>, Program)>, out: Publisher) {
         let image = (program.id.as_deref().and_then(|id| icon_of_app(id).ok()))
             .or_else(|| program.file.as_deref().and_then(|f| icon_of_file(f).ok()));
         match image {
-            Some(image) => out.publish_image(key, image),
+            Some(image) => {
+                for (suffix, dark) in FOR_BARS {
+                    out.publish_image(format!("{key}{suffix}").into(), for_bar(&image, dark));
+                }
+                out.publish_image(key, image);
+            }
             None => log::debug!("workspaces: a program has no icon"),
         }
     }
@@ -172,6 +234,45 @@ mod tests {
         let k = |s: &str| -> Arc<str> { s.into() };
         assert_eq!(one_each(vec![k("b"), k("a"), k("b"), k("c")]), [k("b"), k("a"), k("c")]);
         assert_eq!(one_each((0..40).map(|i| k(&i.to_string())).collect()).len(), MAX_APPS);
+    }
+
+    /// A square of `rgb` filling 32 x 32.
+    fn square(rgb: [u8; 3]) -> RgbaImage {
+        let [r, g, b] = rgb;
+        RgbaImage::new(32, 32, [r, g, b, 255].repeat(32 * 32)).unwrap()
+    }
+
+    /// The pixel in the middle of the room to the left of the icon.
+    fn beside(icon: &RgbaImage) -> [u8; 4] {
+        icon.data[(20 * 40 + 2) * 4..][..4].try_into().unwrap()
+    }
+
+    #[test]
+    fn only_an_icon_that_would_sink_into_the_bar_gets_an_edge() {
+        let (black, white, red) = (square([12, 12, 12]), square([250, 250, 250]), square([239, 57, 57]));
+        for (icon, dark, edge) in [
+            (&black, true, true),
+            (&black, false, false),
+            (&white, true, false),
+            (&white, false, true),
+            (&red, true, false),
+            (&red, false, false),
+        ] {
+            let made = for_bar(icon, dark);
+            assert_eq!((made.width, made.height), (40, 40), "every icon is the same size with its room");
+            let [r, g, b, a] = beside(&made);
+            assert_eq!(a > 40, edge, "alpha {a}");
+            assert!(r <= a && g <= a && b <= a, "premultiplied");
+            if edge {
+                assert_eq!(r > 40, dark, "light on a dark bar, dark on a light one: {r}");
+            }
+            // The icon itself is untouched, and the edge fades out.
+            assert_eq!(made.data[(20 * 40 + 20) * 4..][..4], icon.data[..4]);
+            assert!(made.data[3] < a.max(1), "the corner is fainter than the side");
+        }
+        // Nothing to see, nothing to do.
+        let empty = RgbaImage::new(8, 8, vec![0; 256]).unwrap();
+        assert!(for_bar(&empty, true).data.iter().all(|v| *v == 0));
     }
 
     #[test]

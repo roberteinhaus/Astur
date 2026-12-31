@@ -17,6 +17,7 @@ use rsb_core::services::{ServiceCommand, ServiceId, ServiceStatus, WorkspaceComm
 use rsb_core::value::Value;
 
 use crate::util::{map, text};
+use crate::workspaces::icons::{FOR_BARS, for_bar};
 use crate::{HubOptions, Publisher, Service, ServiceFactory, UrlOpener};
 
 mod apps;
@@ -230,7 +231,7 @@ impl FakeWorld {
         );
         w.set(ServiceId::Workspaces, sample_workspaces(1));
         w.lock().slots.entry(ServiceId::Workspaces).or_default().images =
-            SAMPLE_APPS.iter().map(|(key, rgb)| (key.to_string(), sample_icon(*rgb))).collect();
+            SAMPLE_APPS.iter().flat_map(|(key, rgb)| sample_icons(key, *rgb)).collect();
         w.set(ServiceId::Microphone, av::sample_microphone());
         w.set(ServiceId::Power, av::sample_power());
         w.set(ServiceId::Bluetooth, bluetooth::sample());
@@ -273,8 +274,16 @@ pub fn sample_system(n: u64) -> Value {
 const SAMPLE_APPS: [(&str, [u8; 3]); 3] = [
     ("rsb-image:workspaces/sample-mail", [64, 132, 246]),
     ("rsb-image:workspaces/sample-notes", [245, 166, 35]),
-    ("rsb-image:workspaces/sample-code", [39, 174, 96]),
+    ("rsb-image:workspaces/sample-code", [18, 18, 20]),
 ];
+
+/// The icon as the real service sends it: plain, and for either kind of bar.
+fn sample_icons(key: &str, rgb: [u8; 3]) -> Vec<(String, RgbaImage)> {
+    let icon = sample_icon(rgb);
+    let mut out: Vec<_> = FOR_BARS.iter().map(|(s, dark)| (format!("{key}{s}"), for_bar(&icon, *dark))).collect();
+    out.push((key.to_string(), icon));
+    out
+}
 
 /// A made-up program icon: a rounded square with a light dot, 32 x 32.
 fn sample_icon(rgb: [u8; 3]) -> RgbaImage {

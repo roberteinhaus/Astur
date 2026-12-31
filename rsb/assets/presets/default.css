@@ -348,6 +348,12 @@ box.workspaces.plain .ws.visible {
 	color: var(--fg);
 }
 
+/* The shown workspace has the line the track's progress has. */
+box.workspaces.plain .ws.visible,
+box.workspaces.plain .ws.focused {
+	background: linear-gradient(to top, var(--accent-line) 11.5%, transparent 11.5%);
+}
+
 box.workspaces.plain .ws.focused {
 	color: var(--accent-text);
 	font-weight: 400;

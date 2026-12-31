@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Reads an instance's live node tree (Luau tables the prelude keeps) into
 //! the plain `Element` tree the scene consumes. Caps on node count and depth
 //! stop the instance instead of letting a huge tree reach layout.
@@ -9,6 +10,7 @@ use rsb_core::diag::SourcePos;
 use rsb_core::element::{
     AnimateSpec, Element, ElementKind, HandlerId, IconRef, ImageRef, InputProps, InstanceId, NavAxis, SliderProps,
 };
+use rsb_core::fnv::fnv1a64;
 use rsb_core::pixels::IMAGE_KEY_PREFIX;
 use rsb_core::popup::{
     DEFAULT_GROUP, DismissRules, FocusMode, MENU_GROUP, Placement, PopupAlign, PopupProps, TOOLTIP_GROUP,
@@ -309,6 +311,8 @@ fn interaction_fields(t: &Table, kind: ElementKind, e: &mut Element) -> mlua::Re
     e.handlers.blur = handler(t, "h_blur")?;
     e.interaction.focusable = get_bool(t, "focusable")?.unwrap_or(false);
     e.interaction.autofocus = get_bool(t, "autofocus")?.unwrap_or(false);
+    e.interaction.glide = get_str(t, "glide")?.map(|v| fnv1a64(v.as_bytes()));
+    e.interaction.glide_box = get_str(t, "glide_box")?.map(|v| fnv1a64(v.as_bytes()));
     e.interaction.disabled = get_bool(t, "dis")?.unwrap_or(false);
     e.interaction.checked = get_bool(t, "chk")?;
     e.interaction.reveal_seq = get_num(t, "rseq")?.unwrap_or(0.0) as u64;

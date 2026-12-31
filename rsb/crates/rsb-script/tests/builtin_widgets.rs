@@ -2568,8 +2568,12 @@ struct Live {
 
 impl Live {
     fn new(events: Vec<ScriptIn>, dark: bool) -> Live {
-        let config = load_preset("default");
-        let sheet = preset_sheet("default");
+        Live::with_preset("default", events, dark)
+    }
+
+    fn with_preset(preset: &str, events: Vec<ScriptIn>, dark: bool) -> Live {
+        let config = load_preset(preset);
+        let sheet = preset_sheet(preset);
         let rig = pinned_rig(&config, events);
         let r = renderer();
         let env = SceneEnv { media: MediaEnv { dark }, icon_font: r.icon_font(), fullscreen: false };
@@ -3296,7 +3300,7 @@ fn workspaces_show_one_icon_per_program_up_to_the_limit() {
     // The third workspace comes from a window manager that does not name its programs.
     let list = vec![entry("1", true, &["a"]), entry("2", false, &["a", "b", "c", "d"]), ws_entry("3", false, false, 1)];
     send_all(&mut h, vec![state(list)]);
-    let key = |a: &str| format!("rsb-image:workspaces/{a}");
+    let key = |a: &str| format!("rsb-image:workspaces/{a}@dark");
     assert_eq!(icons(&h), vec![vec![key("a")], vec![key("a"), key("b")], vec![]]);
     assert_eq!(h.texts(2), vec!["1", "2", "+2", "3"], "the rest is counted");
     assert!(shown(&h, 2).contains("ws.occupied.button.apps("), "{}", shown(&h, 2));
@@ -3306,6 +3310,85 @@ fn workspaces_show_one_icon_per_program_up_to_the_limit() {
     send_all(&mut h, vec![state(list)]);
     assert_eq!(icons(&h), vec![vec![key("a"), key("b")], vec![key("c"), key("d")], vec![]]);
     assert_eq!(h.texts(2), vec!["1", "2", "3"]);
+}
+
+/// `(workspace, programs)`, the shown one first; what a bar on the default preset then does, frame by frame.
+fn apps_event(shown: &str, list: &[(&str, &[&str])]) -> ScriptIn {
+    let list = list.iter().map(|(name, apps)| {
+        let mut e = ws_entry(name, *name == shown, *name == shown, apps.len() as i64);
+        if let Value::Map(m) = &mut e {
+            let keys = apps.iter().map(|a| s(&format!("rsb-image:workspaces/sample-{a}"))).collect();
+            m.insert("apps".into(), Value::List(keys));
+        }
+        e
+    });
+    let monitor = map(&[("index", Value::Int(0)), ("name", s("m0")), ("workspaces", Value::List(list.collect()))]);
+    ok(
+        ServiceId::Workspaces,
+        map(&[("provider", s("glazewm")), ("connected", b(true)), ("monitors", Value::List(vec![monitor]))]),
+    )
+}
+
+#[test]
+fn an_icon_keeps_its_identity_when_its_window_moves_to_another_workspace() {
+    let mut h = bench();
+    h.start_specs(vec![Harness::spec_with(1, "workspaces", &[("icons", Value::Int(4))])]);
+    let ids = |h: &Harness| -> Vec<Vec<u64>> {
+        let pills = h.root(1).unwrap().children.iter();
+        pills.map(|p| p.children.iter().filter_map(|c| c.interaction.glide).collect()).collect()
+    };
+    let marked = |h: &Harness| h.root(1).unwrap().children.iter().position(|p| p.interaction.glide_box.is_some());
+    send_all(&mut h, vec![apps_event("1", &[("1", &["mail", "code"]), ("2", &["code"]), ("3", &[])])]);
+    let before = ids(&h);
+    assert_eq!(before.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 0]);
+    assert_ne!(before[0][1], before[1][0], "the same program twice is two icons");
+    assert_eq!(marked(&h), Some(0));
+    // Code goes from 1 to 3 and the focus with it: that icon moved, the one on 2 did not.
+    send_all(&mut h, vec![apps_event("3", &[("1", &["mail"]), ("2", &["code"]), ("3", &["code"])])]);
+    let after = ids(&h);
+    assert_eq!(after, vec![vec![before[0][0]], vec![before[1][0]], vec![before[0][1]]]);
+    assert_eq!(marked(&h), Some(2));
+    // A new program is a new icon, and a closed one's name is not used again.
+    send_all(&mut h, vec![apps_event("3", &[("1", &["notes"]), ("2", &["code"]), ("3", &["code"])])]);
+    let last = ids(&h);
+    assert!(!before.concat().contains(&last[0][0]));
+}
+
+/// Moving with a window from workspace 1 to 4, as the bar draws it: one picture with a strip every 40 ms.
+#[test]
+fn moving_a_window_slides_its_icon_and_the_highlight() {
+    let first: &[(&str, &[&str])] = &[("1", &["mail", "code"]), ("2", &["notes"]), ("3", &[]), ("4", &["mail"])];
+    let then: &[(&str, &[&str])] = &[("1", &["mail"]), ("2", &["notes"]), ("3", &[]), ("4", &["mail", "code"])];
+    for preset in ["default", "soft"] {
+        let mut l = Live::with_preset(preset, vec![apps_event("1", first)], true);
+        for (i, name) in ["mail", "notes", "code"].iter().enumerate() {
+            let rgba = [[64, 132, 246, 255], [245, 166, 35, 255], [39, 174, 96, 255]][i];
+            let data = rgba.repeat(400);
+            let key: Arc<str> = format!("rsb-image:workspaces/sample-{name}@dark").into();
+            l.r.set_image(key.clone(), rsb_render::Image { width: 20, height: 20, data });
+            l.scene.set_image_size(&key, 20, 20);
+        }
+        l.run(400);
+        assert!(l.scene.is_settled());
+        l.rig.harness.send(apps_event("4", then));
+        let mut strips = Vec::new();
+        let mut xs = Vec::new();
+        for _ in 0..8 {
+            l.advance(0);
+            let out = l.scene.frame(l.t0 + Duration::from_millis(l.t), &mut l.r);
+            let moved = |c: &DrawCmd| matches!(c, DrawCmd::Image { key, .. } if key.contains("sample-code"));
+            xs.push(out.draw.items.iter().find(|i| moved(&i.cmd)).expect("the icon is drawn all the way").bounds.x);
+            strips.push(render_offscreen(&mut l.r, &out.draw).unwrap());
+            l.advance(40);
+        }
+        assert!(xs.windows(2).all(|w| w[0] <= w[1]), "{preset}: one way, {xs:?}");
+        assert!(xs[7] - xs[0] > 60.0 && xs[2] > xs[0] && xs[2] < xs[7], "{preset}: it slides, {xs:?}");
+        assert!(l.scene.is_settled(), "{preset}: and it is over within 300 ms");
+        let (w, h) = (strips[0].width, strips[0].height);
+        let data = strips.iter().flat_map(|s| s.data.iter().copied()).collect();
+        let film = rsb_render::Canvas { width: w, height: h * strips.len() as u32, data };
+        save(&film, &format!("film-workspaces-{preset}.png"));
+    }
 }
 
 #[test]

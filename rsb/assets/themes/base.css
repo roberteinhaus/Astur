@@ -68,7 +68,8 @@ box.workspaces {
 	border-radius: 11px;
 	justify-content: center;
 	align-items: center;
-	transition: background-color 120ms ease-out;
+	/* transform: how long the highlight takes from one to the next. */
+	transition: background-color 120ms ease-out, transform 200ms ease-in-out, width 200ms ease-in-out;
 }
 
 .ws.focused {
@@ -78,6 +79,13 @@ box.workspaces {
 /* A workspace that shows its programs: quieter while it is not on screen. */
 .ws.apps {
 	gap: 5px;
+}
+
+/* The icon has 2 px of room around it for the edge of a dark or a light one.
+   transform: how long it takes to another workspace. */
+.ws .app-icon {
+	margin: -2px;
+	transition: transform 200ms ease-in-out, opacity 200ms ease-out;
 }
 
 .ws.occupied .app-icon {

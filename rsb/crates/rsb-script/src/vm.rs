@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Creating a VM: libraries, the natives, the prelude, the sandbox, the
 //! interrupt and the memory cap, in that order. Everything the prelude and
 //! the natives set up happens before `sandbox(true)`, which then makes every
@@ -111,6 +112,8 @@ fn build_constants(lua: &Lua, limits: &Limits, dark: bool) -> mlua::Result<Table
         "nav",
         "reveal",
         "animate",
+        "glide",
+        "glide_box",
     ];
     let lists = lua.create_table()?;
     for (kind, extra) in [

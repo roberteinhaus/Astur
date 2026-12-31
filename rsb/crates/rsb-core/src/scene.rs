@@ -88,6 +88,7 @@ use shape::Affine;
 mod build;
 mod edit;
 mod focus;
+mod glide;
 mod input;
 mod keys;
 mod layout;
@@ -284,6 +285,10 @@ struct Node {
     animating: bool,
     base_sig: u64,
     laid: Laid,
+    /// How far a glide holds the node from its place, physical px.
+    shift: (f32, f32),
+    /// Where a gliding box is drawn instead of the node's own rect.
+    box_at: Option<RectF>,
 }
 
 /// What a node was last frame, for transitions and for relayout decisions.
@@ -344,6 +349,8 @@ pub struct Scene {
     anim_busy: bool,
     /// Width and height changes in progress, per axis.
     size_runs: HashMap<NodeKey, [Option<SizeRun>; 2]>,
+    /// Named elements and boxes that move between elements.
+    glides: HashMap<glide::GlideId, glide::Glide>,
     /// The border-box size each node was last drawn at (0 x 0 while hidden).
     drawn_size: HashMap<NodeKey, (f32, f32)>,
     /// The next layout starts no size change: the scale, the style sheet or
@@ -473,6 +480,7 @@ impl Scene {
             anims: HashMap::new(),
             anim_busy: false,
             size_runs: HashMap::new(),
+            glides: HashMap::new(),
             drawn_size: HashMap::new(),
             snap_sizes: false,
             restyle_again: false,
@@ -671,6 +679,7 @@ impl Scene {
             || !self.running.is_empty()
             || self.anim_busy
             || !self.size_runs.is_empty()
+            || self.gliding() > 0
             || self.repaint
             || self.dyn_busy
             || self.wake.is_some_and(|t| now >= t)
@@ -711,6 +720,8 @@ impl Scene {
             self.layout_dirty = false;
             stats.relayout = true;
         }
+        self.update_glides(now);
+        self.update_transforms();
         stats.layout_us = t1.elapsed().as_micros() as u32;
         self.tick(now, text);
 
@@ -742,7 +753,8 @@ impl Scene {
 
         stats.nodes = self.arena.len();
         stats.running_transitions = self.running.values().map(Vec::len).sum::<usize>()
-            + self.size_runs.values().map(|r| r.iter().flatten().count()).sum::<usize>();
+            + self.size_runs.values().map(|r| r.iter().flatten().count()).sum::<usize>()
+            + self.gliding();
         let busy = stats.running_transitions > 0 || self.anim_busy || self.dyn_busy;
         let next_frame = if busy { Some(now + trans::FRAME_INTERVAL) } else { self.wake };
         let backdrop = self.arena.get(self.root_idx).map_or(Backdrop::None, |n| n.style.backdrop);
@@ -931,7 +943,7 @@ impl Scene {
 
     /// No transition, animation, caret blink or smooth scroll is running.
     pub fn is_settled(&self) -> bool {
-        self.running.is_empty() && !self.anim_busy && self.size_runs.is_empty() && !self.dyn_busy
+        self.running.is_empty() && !self.anim_busy && self.size_runs.is_empty() && self.gliding() == 0 && !self.dyn_busy
     }
 
     /// The flat parts of a node's outline along its top and bottom edges

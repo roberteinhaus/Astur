@@ -109,7 +109,7 @@ battery shows a plug on a PC without a battery.
 
 | Widget | Options (default) | Behaviour |
 |---|---|---|
-| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"`, `icons = 0` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). `icons = 4` puts the icon of each program with a window there after the label, one per program, up to four, then `+2` for the rest (Astur and GlazeWM; the pill gets the class `apps`). Needs `control = workspaces` |
+| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"`, `icons = 0` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). `icons = 4` puts the icon of each program with a window there after the label, one per program, up to four, then `+2` for the rest (Astur and GlazeWM; the pill gets the class `apps`); a dark icon has a light edge on a dark bar and a light one a dark edge on a light bar, and an icon slides along when its window moves to another workspace. Needs `control = workspaces` |
 | `title` | `max_width = 360`, `show_process = false` | the focused window's title with an ellipsis; empty on the desktop. Needs `read = window` |
 | `clock` | `format = "HH:mm"`, `alt_format = "ddd d MMM HH:mm:ss"`, `hover_format = ""`, `timezone = "local"` | a click swaps to `alt_format` (set it to `""` to turn that off); `hover_format` is what the clock shows while the pointer is over it (`"HH:mm:ss"`), and the seconds only tick while it does; ticks on the boundary of the format's finest unit, and at once after sleep or a clock change |
 | `date` | `format = "ddd d MMM"`, `hover_format = ""`, `timezone = "local"`, `popup = false` | `hover_format` is the long form shown while hovered (`"dddd d MMMM, yyyy"`); ticks once an hour. `popup = true` makes a click open a month calendar (the popup named `calendar`: today in the accent colour, the wheel and the arrow buttons change the month) |
@@ -528,7 +528,17 @@ the whole chain.
 | `backdrop` | `none \| acrylic \| mica` | no | no |
 
 `transition` takes `property duration [easing] [delay]`, a list is allowed
-(`transition: background-color 120ms ease-out, color 120ms`). A size can also move to and from `auto`: with `.item { transition: width 200ms ease-out; }` a box that grows to fit new text, or opens a hidden part, slides to its new width instead of jumping. `backdrop` works
+(`transition: background-color 120ms ease-out, color 120ms`). A size can also move to and from `auto`: with `.item { transition: width 200ms ease-out; }` a box that grows to fit new text, or opens a hidden part, slides to its new width instead of jumping.
+
+An element can also slide to another place in its widget. `glide = "name"` names
+it (a plain string, one element per name): when another element has that name
+after an update, it starts where the last one was drawn. With `glide_box`
+instead only its background, border and shadow slide, under everything its
+siblings show, and stretch to the new size on the way: that is how the highlight
+of the workspaces moves. The time is the element's `transition` on `transform`
+(`.item { transition: transform 200ms ease-in-out; }`); without one it jumps.
+
+`backdrop` works
 on the bar only; `acrylic` and `mica` need Windows 11 and show the bar's own
 translucent background where Windows draws a flat colour. A box has one border
 colour: two sides with different colours warn and the last one wins. Text that
@@ -713,7 +723,8 @@ text with `value`, `placeholder`, `on_change`, `on_submit`), `rsb.slider`
 (`value`, `min`, `max`, `step`, `on_change`) and `rsb.scroll` (a column that
 scrolls; give it a `height` or `max-height`) are the other parts. Keys reach
 `on_key`; `focusable`, `autofocus`, `nav`, `disabled`, `checked` and `reveal`
-control focus and selection. `rsb.fuzzy(query, items, { key = ..., limit = 50 })`
+control focus and selection; `glide` and `glide_box` let an element slide from
+one place to another (see `transition`). `rsb.fuzzy(query, items, { key = ..., limit = 50 })`
 ranks items best first and forgives typos; `rsb.fuzzy_match(query, text)` gives
 the character positions to highlight. A click, a key press or `rsb popup` is a
 *gesture*: commands that change the system (`power:sleep()`,

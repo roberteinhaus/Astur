@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The element tree a widget produces. Scripts build it; the scene styles,
 //! lays out and draws it. A tree is a plain value: the script thread sends a
 //! fresh tree for a widget when it changes, and the scene matches nodes by
@@ -191,6 +192,11 @@ pub struct Interaction {
     /// `:checked` matches when Some(true).
     pub checked: Option<bool>,
     pub nav: NavAxis,
+    /// The element of this name slides here from where it was last drawn when
+    /// another element had the name (`scene/glide.rs`). The name's hash.
+    pub glide: Option<u64>,
+    /// The same for its own box alone: background, border and shadow.
+    pub glide_box: Option<u64>,
     /// Scroll the nearest scroll container so this element is in view
     /// whenever `reveal_seq` changes (the script bumps it, e.g. when the
     /// selected row of a list moves). 0 = never asked.

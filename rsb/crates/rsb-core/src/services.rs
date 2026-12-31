@@ -395,7 +395,11 @@ pub static SERVICE_TYPES: &[TypeSchema] = &[
             f("visible", "boolean", "shown on its monitor"),
             f("has_windows", "boolean", "at least one window"),
             f("window_count", "number", "number of windows"),
-            f("apps", "{string}?", "image key of each program's icon, one per program in window order, when known"),
+            f(
+                "apps",
+                "{string}?",
+                "image key of each program's icon, one per program in window order, when known; with \"@dark\" or \"@light\" added, the icon for such a bar: room around it, and an edge if it would not show",
+            ),
         ],
     },
     TypeSchema {

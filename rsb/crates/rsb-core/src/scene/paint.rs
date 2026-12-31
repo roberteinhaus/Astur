@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The draw list: shadows, background, border, content, then children, with
 //! clips and group opacity wrapped around them.
 
@@ -89,6 +90,75 @@ impl Scene {
         DrawList { width: g.width_px, height: g.height_px, items }
     }
 
+    /// The element's own box at `rect`: shadows, background and border.
+    fn emit_box(&self, idx: usize, rect: RectF, out: &mut Vec<DrawItem>) {
+        let n = &self.arena[idx];
+        let s: &ComputedStyle = &n.style;
+        let (scale, xf, key) = (self.geometry.scale, n.laid.xf, n.key);
+        let radii = resolve_radii(&s.border_radius, &rect, scale);
+        let shapes = s.corner_shape;
+        let beveled = shapes.contains(&CornerShape::Bevel) && !radii.is_zero();
+        for sh in s.box_shadow.iter().rev() {
+            if sh.color.a <= 0.0 {
+                continue;
+            }
+            let spread = sh.spread * scale;
+            let r = RectF::new(
+                rect.x + sh.offset_x * scale - spread,
+                rect.y + sh.offset_y * scale - spread,
+                rect.w + 2.0 * spread,
+                rect.h + 2.0 * spread,
+            );
+            if r.w <= 0.0 || r.h <= 0.0 {
+                continue;
+            }
+            let grow = |v: f32| (v + spread).max(0.0);
+            let radii = Radii { tl: grow(radii.tl), tr: grow(radii.tr), br: grow(radii.br), bl: grow(radii.bl) };
+            let blur = sh.blur * scale;
+            let cmd = if beveled {
+                DrawCmd::ShadowPath { path: Arc::new(shape::outline_path(&r, &radii, &shapes)), blur, color: sh.color }
+            } else {
+                DrawCmd::Shadow { rect: r, radii, blur, color: sh.color }
+            };
+            out.push(xf.item(DrawItem { node: key, bounds: shadow_bounds(r, blur), cmd }));
+        }
+        // An overlay's own background is the dim window's colour.
+        let overlay_root =
+            idx == self.root_idx && self.popup.as_ref().is_some_and(|p| p.spec.side == crate::popup::Side::Screen);
+        let fill = match &s.background {
+            _ if overlay_root => None,
+            Background::None => None,
+            Background::Color(c) => (c.a > 0.0).then_some(Fill::Solid(*c)),
+            Background::Linear(g) => {
+                let (start, end) = gradient_line(&rect, g.angle_deg);
+                Some(Fill::Linear { start, end, stops: g.stops.clone() })
+            }
+        };
+        if let Some(fill) = fill {
+            let cmd = if beveled {
+                DrawCmd::FillPath { path: Arc::new(shape::outline_path(&rect, &radii, &shapes)), fill }
+            } else {
+                DrawCmd::Fill { rect, radii, fill }
+            };
+            out.push(xf.item(DrawItem { node: key, bounds: rect.outset(1.0), cmd }));
+        }
+        let b = n.laid.border;
+        if (b.top > 0.0 || b.right > 0.0 || b.bottom > 0.0 || b.left > 0.0) && s.border_color.a > 0.0 {
+            let cmd = if beveled {
+                let inner_rect = inset(&rect, &b, &Edges::all(0.0));
+                let inner_radii = shape::inner_corner_radii(radii, &shapes, &b);
+                DrawCmd::BorderPath {
+                    outer: Arc::new(shape::outline_path(&rect, &radii, &shapes)),
+                    inner: Arc::new(shape::outline_path(&inner_rect, &inner_radii, &shapes)),
+                    color: s.border_color,
+                }
+            } else {
+                DrawCmd::Border { rect, radii, widths: b, color: s.border_color }
+            };
+            out.push(xf.item(DrawItem { node: key, bounds: rect.outset(1.0), cmd }));
+        }
+    }
+
     fn emit(&self, idx: usize, out: &mut Vec<DrawItem>) {
         let n = &self.arena[idx];
         let s: &ComputedStyle = &n.style;
@@ -125,68 +195,9 @@ impl Scene {
             });
 
         if draw_self {
-            for sh in s.box_shadow.iter().rev() {
-                if sh.color.a <= 0.0 {
-                    continue;
-                }
-                let spread = sh.spread * scale;
-                let r = RectF::new(
-                    rect.x + sh.offset_x * scale - spread,
-                    rect.y + sh.offset_y * scale - spread,
-                    rect.w + 2.0 * spread,
-                    rect.h + 2.0 * spread,
-                );
-                if r.w <= 0.0 || r.h <= 0.0 {
-                    continue;
-                }
-                let grow = |v: f32| (v + spread).max(0.0);
-                let radii = Radii { tl: grow(radii.tl), tr: grow(radii.tr), br: grow(radii.br), bl: grow(radii.bl) };
-                let blur = sh.blur * scale;
-                let cmd = if beveled {
-                    DrawCmd::ShadowPath {
-                        path: Arc::new(shape::outline_path(&r, &radii, &shapes)),
-                        blur,
-                        color: sh.color,
-                    }
-                } else {
-                    DrawCmd::Shadow { rect: r, radii, blur, color: sh.color }
-                };
-                out.push(xf.item(DrawItem { node: key, bounds: shadow_bounds(r, blur), cmd }));
-            }
-            // An overlay's own background is the dim window's colour.
-            let overlay_root =
-                idx == self.root_idx && self.popup.as_ref().is_some_and(|p| p.spec.side == crate::popup::Side::Screen);
-            let fill = match &s.background {
-                _ if overlay_root => None,
-                Background::None => None,
-                Background::Color(c) => (c.a > 0.0).then_some(Fill::Solid(*c)),
-                Background::Linear(g) => {
-                    let (start, end) = gradient_line(&rect, g.angle_deg);
-                    Some(Fill::Linear { start, end, stops: g.stops.clone() })
-                }
-            };
-            if let Some(fill) = fill {
-                let cmd = if beveled {
-                    DrawCmd::FillPath { path: Arc::new(shape::outline_path(&rect, &radii, &shapes)), fill }
-                } else {
-                    DrawCmd::Fill { rect, radii, fill }
-                };
-                out.push(xf.item(DrawItem { node: key, bounds: rect.outset(1.0), cmd }));
-            }
-            let b = n.laid.border;
-            if (b.top > 0.0 || b.right > 0.0 || b.bottom > 0.0 || b.left > 0.0) && s.border_color.a > 0.0 {
-                let cmd = if beveled {
-                    let inner_rect = inset(&rect, &b, &Edges::all(0.0));
-                    let inner_radii = shape::inner_corner_radii(radii, &shapes, &b);
-                    DrawCmd::BorderPath {
-                        outer: Arc::new(shape::outline_path(&rect, &radii, &shapes)),
-                        inner: Arc::new(shape::outline_path(&inner_rect, &inner_radii, &shapes)),
-                        color: s.border_color,
-                    }
-                } else {
-                    DrawCmd::Border { rect, radii, widths: b, color: s.border_color }
-                };
-                out.push(xf.item(DrawItem { node: key, bounds: rect.outset(1.0), cmd }));
+            // A gliding box was drawn under all its siblings (below).
+            if n.box_at.is_none() {
+                self.emit_box(idx, rect, out);
             }
             let content = inset(&rect, &n.laid.border, &n.laid.padding);
             match n.kind {
@@ -279,6 +290,13 @@ impl Scene {
             out.push(xf.item(DrawItem { node: key, bounds: clip_rect, cmd }));
             out.len() - 1
         });
+        // A box on its way passes under what its siblings show.
+        for &c in &n.children {
+            let child = &self.arena[c];
+            if let Some(at) = child.box_at.filter(|_| child.style.visible && !child.style.display_none) {
+                self.emit_box(c, at, out);
+            }
+        }
         for &c in &n.children {
             self.emit(c, out);
         }

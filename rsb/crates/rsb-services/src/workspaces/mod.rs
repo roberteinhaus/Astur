@@ -15,7 +15,7 @@ use crate::win::{Owned, auto_event, signal};
 use crate::{Publisher, Service, WorkspaceOptions};
 
 pub(crate) mod glaze;
-mod icons;
+pub(crate) mod icons;
 pub(crate) mod komorebi;
 pub(crate) mod model;
 

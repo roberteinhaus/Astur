@@ -441,7 +441,9 @@ warning is made after registration, so it knows every registered family.
   (`media/1` leaves `media/10` alone). `App::remove_app_images` drops every
   `rsb-image:apps/` picture once no open popup uses them. The programs of a
   workspace are `rsb-image:workspaces/<hash>`, one per program, loaded on a
-  thread of their own (`workspaces/icons.rs`) and kept. Both paths also
+  thread of their own (`workspaces/icons.rs`) and kept; each comes three times,
+  as it is and with `@dark` / `@light` added, for a bar of that kind
+  (`icons::for_bar`: room around it, and an edge if it would not show). Both paths also
   discard the image sizes in every bar and popup, even if the renderer
   already evicted the pixels.
 
