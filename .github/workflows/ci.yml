@@ -13,8 +13,16 @@ on:
 permissions:
   contents: read
 
+# A newer push to a branch replaces its running check; main checks every commit.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # Neither helps a fresh runner, and both swell the build and its cache.
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
   RUSTFLAGS: "-D warnings"
 
 jobs:
@@ -43,8 +51,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-
+          key: ${{ runner.os }}-astur-nodebug-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-astur-nodebug-
 
       - name: Version consistency
         run: .\.github\check-versions.ps1
@@ -67,7 +75,57 @@ jobs:
   # unwinds, because Luau script errors cross Rust frames, and Astur's aborts.
   # Its tests that need a real desktop are #[ignore]d; run them by hand before
   # a release (from rsb/: cargo test --workspace -- --ignored --test-threads=1).
+  # The tests mostly wait, one test binary after the other, so the crates run side
+  # by side. `rest` excludes instead of naming: a new crate is tested unasked.
   rsb:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: app, packages: -p rsb }
+          - { part: script, packages: -p rsb-script }
+          - { part: services, packages: -p rsb-services }
+          - { part: rest, packages: --workspace --exclude rsb --exclude rsb-script --exclude rsb-services }
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: rsb
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.98.1 --profile minimal
+          rustup default 1.98.1
+
+      # Own key prefix per job and part, so none restores or overwrites another's
+      # target dir.
+      - name: Cache cargo
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rsb/target
+          # Cargo.toml too: its profiles change what is built (mlua-sys at opt-level 2).
+          key: ${{ runner.os }}-rsb-test-${{ matrix.part }}-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-rsb-test-${{ matrix.part }}-
+
+      # GitHub's runners run as an administrator, and RSB refuses settings
+      # writes from one; its test builds can be told to treat the run as a
+      # normal user (release builds cannot). --no-fail-fast: one run shows
+      # every failing test.
+      - name: Test
+        env:
+          RSB_TESTS_IGNORE_ELEVATION: "1"
+        run: cargo test ${{ matrix.packages }} --locked --no-fail-fast
+
+  # Beside the tests, not after them: they share no build output worth waiting for.
+  rsb-build:
     runs-on: windows-latest
     defaults:
       run:
@@ -84,8 +142,6 @@ jobs:
           rustup toolchain install 1.98.1 --profile minimal -c rustfmt,clippy
           rustup default 1.98.1
 
-      # Own key prefix, so this job and `check` never restore or overwrite each
-      # other's target dir.
       - name: Cache cargo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -94,23 +150,14 @@ jobs:
             ~/.cargo/git
             rsb/target
           # Cargo.toml too: its profiles change what is built (mlua-sys at opt-level 2).
-          key: ${{ runner.os }}-rsb-cargo-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-rsb-cargo-
+          key: ${{ runner.os }}-rsb-build-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-rsb-build-
 
       - name: Format
         run: cargo fmt --all --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-
-      # GitHub's runners run as an administrator, and RSB refuses settings
-      # writes from one; its test builds can be told to treat the run as a
-      # normal user (release builds cannot). --no-fail-fast: one run shows
-      # every failing test.
-      - name: Test
-        env:
-          RSB_TESTS_IGNORE_ELEVATION: "1"
-        run: cargo test --workspace --locked --no-fail-fast
 
       - name: Build release
         run: cargo build --release --workspace --locked
