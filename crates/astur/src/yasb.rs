@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Workspace subset of GlazeWM's WebSocket protocol, for unmodified YASB.
 //! All sockets and JSON stay on this worker. The manager only publishes model
 //! copies when changed and consumes focus commands through its existing queue.
@@ -42,7 +43,6 @@ pub(super) enum Focus {
 #[derive(Default)]
 struct Snapshot {
     monitors: Vec<MonitorState>,
-    primary: usize,
     focused: usize,
     per_monitor: bool,
     labels: Vec<String>,
@@ -60,6 +60,8 @@ struct MonitorState {
 }
 
 struct WorkspaceState {
+    /// As the user counts, from 1.
+    number: usize,
     windows: Vec<isize>,
     floating: Vec<isize>,
     focused: isize,
@@ -72,8 +74,7 @@ fn rect_of(r: &super::RECT) -> [i32; 4] {
 
 impl Snapshot {
     fn matches(&self, mgr: &Manager) -> bool {
-        self.primary == mgr.primary
-            && self.focused == mgr.focused_mon
+        self.focused == mgr.focused_mon
             && self.per_monitor == mgr.cfg.per_monitor
             && self.labels == mgr.cfg.workspace_names
             && self.icons == mgr.cfg.workspace_icons
@@ -95,7 +96,8 @@ impl Snapshot {
                             .zip(&b.workspaces)
                             .enumerate()
                             .all(|(wi, (a, b))| {
-                                a.windows.iter().copied().eq(super::shown_windows(b))
+                                a.number == mgr.ml_to_global(mi, wi) + 1
+                                    && a.windows.iter().copied().eq(super::shown_windows(b))
                                     && a.floating == b.floating
                                     && a.focused == b.focused
                                     && a.layout == mgr.layout(mi, wi)
@@ -105,7 +107,6 @@ impl Snapshot {
 
     fn from_manager(mgr: &Manager) -> Self {
         Self {
-            primary: mgr.primary,
             focused: mgr.focused_mon,
             per_monitor: mgr.cfg.per_monitor,
             labels: mgr.cfg.workspace_names.clone(),
@@ -125,6 +126,7 @@ impl Snapshot {
                         .iter()
                         .enumerate()
                         .map(|(wi, w)| WorkspaceState {
+                            number: mgr.ml_to_global(mi, wi) + 1,
                             // The toggled-away scratchpad is not shown (#22).
                             windows: super::shown_windows(w).collect(),
                             floating: w.floating.clone(),
@@ -138,12 +140,7 @@ impl Snapshot {
     }
 
     fn number(&self, mi: usize, wi: usize) -> usize {
-        if self.per_monitor {
-            wi + 1
-        } else {
-            let n = self.monitors.len();
-            wi * n + (mi + n - self.primary % n) % n + 1
-        }
+        self.monitors[mi].workspaces[wi].number
     }
 
     fn name(&self, mi: usize, wi: usize) -> String {
@@ -698,19 +695,12 @@ mod tests {
     use tungstenite::client::IntoClientRequest;
 
     fn manager(per_monitor: bool) -> Manager {
-        let mut mgr = Manager {
-            monitors: (0..2)
-                .map(|i| super::super::Monitor::new(0x1000 + i, super::super::RECT::default(), 3))
-                .collect(),
-            primary: 1,
-            focused_mon: 1,
-            tiling: true,
-            cfg: super::super::Config::defaults(),
-            pending_launch_mon: 0,
-            natural: Default::default(),
-            hidden_width: Default::default(),
-        };
+        let mut mgr = Manager::new(super::super::Config::defaults());
         mgr.cfg.per_monitor = per_monitor;
+        mgr.cfg.workspaces = if per_monitor { 3 } else { 6 };
+        let screen =
+            |i: isize| super::super::Monitor::new(0x1000 + i, super::super::RECT::default());
+        mgr.arrange((0..2).map(screen).collect(), 1, true);
         mgr.cfg.workspace_names = vec!["Code \"main\"".into(), "Chat".into()];
         mgr.monitors[1].active = 1;
         mgr.monitors[1].workspaces[1].windows = vec![123, 456];

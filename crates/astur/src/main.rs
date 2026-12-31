@@ -144,11 +144,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOTOWNER, HC_ACTION, HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
     LLKHF_INJECTED, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_RESTORE, SW_SHOWNA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    WS_POPUP,
+    SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
+    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 // --- tiling additions -----------------------------------------------------
@@ -1716,6 +1716,12 @@ unsafe extern "system" fn marker_wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM
         bar_icons_sweep();
         ensure_bars();
         push_cmd(Cmd::RefreshMonitors);
+        // Again with every display change: one pass after the last of them.
+        SetTimer(h, SETTLE_TIMER_ID, 1500, None);
+        return LRESULT(0);
+    } else if msg == WM_TIMER && w.0 == SETTLE_TIMER_ID {
+        let _ = KillTimer(h, SETTLE_TIMER_ID);
+        push_cmd(Cmd::DisplaySettled);
         return LRESULT(0);
     } else if msg == WM_TAB_BARS {
         // This first: it clears the pending flag before either reads.
@@ -2712,6 +2718,8 @@ enum Cmd {
     /// is tiled there (`retile_for_target`, resolved when processed).
     RetileFor(isize),
     RefreshMonitors,
+    /// A moment after the last display change (`display_settled`).
+    DisplaySettled,
     /// A work area may have moved with no display change (SPI_SETWORKAREA).
     RefreshWorkAreas,
     // The hook stores geometry; the manager places live samples and final drops.
@@ -2817,6 +2825,7 @@ impl Cmd {
             Cmd::CloseFocused => "CloseFocused",
             Cmd::RetileFor(_) => "RetileFor",
             Cmd::RefreshMonitors => "RefreshMonitors",
+            Cmd::DisplaySettled => "DisplaySettled",
             Cmd::RefreshWorkAreas => "RefreshWorkAreas",
             Cmd::DragStarted(..) => "DragStarted",
             Cmd::DragUnmaximize(..) => "DragUnmaximize",
@@ -3871,6 +3880,8 @@ const WM_REBUILD_BARS: u32 = WM_USER + 7;
 // (TAB_SNAPSHOT) or peek ghosts (GHOST_SNAPSHOT); make the windows match on
 // the main thread.
 const WM_TAB_BARS: u32 = WM_USER + 8;
+// SetTimer id on the marker window: the display change is over (display_settled).
+const SETTLE_TIMER_ID: usize = 5;
 // SetTimer id for the bar clock tick.
 const BAR_TIMER_ID: usize = 1;
 
@@ -4200,6 +4211,8 @@ enum DropAt {
 }
 
 struct Workspace {
+    // Its 0-based number in shared mode, fixed while it moves between monitors.
+    number: usize,
     windows: Vec<isize>,  // all managed windows in this workspace (tiled order)
     floating: Vec<isize>, // subset of `windows` excluded from tiling
     focused: isize,       // last-focused window handle (0 = none)
@@ -4218,12 +4231,23 @@ struct Workspace {
 impl Workspace {
     fn new() -> Self {
         Workspace {
+            number: 0,
             windows: Vec::new(),
             floating: Vec::new(),
             focused: 0,
             splits: Vec::new(),
             strip: Strip::default(),
             layout: None,
+        }
+    }
+
+    /// The windows of `other`, a workspace that has no place of its own any
+    /// more, after this one's. `splits` and the strip describe other tiles.
+    fn take_in(&mut self, other: Workspace) {
+        self.windows.extend(other.windows);
+        self.floating.extend(other.floating);
+        if self.focused == 0 {
+            self.focused = other.focused;
         }
     }
 
@@ -5012,26 +5036,32 @@ struct Monitor {
     gaps: [i32; 4],  // outer gap per edge (top, right, bottom, left), set by reserve_bar
     workspaces: Vec<Workspace>,
     active: usize, // index of the currently-shown workspace
-    /// The (HMONITOR, local workspace) the focus came from when it last got to
-    /// the shown workspace: where its key goes back to. Not persisted.
-    back: Option<(isize, usize)>,
+    /// Per monitor: the workspace shown before this one, where its key goes back
+    /// to. Shared mode reads Manager::recent. Not persisted.
+    back: Option<usize>,
 }
 
 impl Monitor {
-    fn new(hmon: isize, work_area: RECT, count: usize) -> Self {
-        let mut workspaces = Vec::with_capacity(count);
-        for _ in 0..count {
-            workspaces.push(Workspace::new());
-        }
+    fn new(hmon: isize, work_area: RECT) -> Self {
         Monitor {
             hmon,
             full: work_area,
             base_work: work_area,
             work_area,
             gaps: [0; 4],
-            workspaces,
+            workspaces: Vec::new(),
             active: 0,
             back: None,
+        }
+    }
+
+    /// The same screen without its workspaces, for `Manager::arrange`.
+    fn bare(&self) -> Self {
+        Monitor {
+            workspaces: Vec::new(),
+            active: 0,
+            back: None,
+            ..*self
         }
     }
 
@@ -5060,6 +5090,15 @@ struct Manager {
     primary: usize, // index of the main monitor; workspace 1 starts here
     tiling: bool,
     cfg: Config,
+    /// Shared mode: the workspace numbers that had the focus, the latest last.
+    /// Where a workspace key goes back to, and what each monitor shows after
+    /// `arrange`. Not persisted.
+    recent: Vec<usize>,
+    /// Windows minimised in the last seconds, and those that were on a screen
+    /// now gone, since when: `display_settled` tells from both what Windows
+    /// minimised by itself.
+    minimized: Vec<(isize, Instant)>,
+    unplugged: Option<(Instant, Vec<isize>)>,
     // HMONITOR a launched terminal/browser should land on (the cursor's monitor at
     // launch time); consumed by the next Add. 0 = none.
     pending_launch_mon: isize,
@@ -5077,6 +5116,23 @@ struct Manager {
 }
 
 impl Manager {
+    /// No monitors yet: `arrange` brings them, with their workspaces.
+    fn new(cfg: Config) -> Self {
+        Manager {
+            monitors: Vec::new(),
+            focused_mon: 0,
+            primary: 0,
+            tiling: cfg.start_tiled,
+            cfg,
+            recent: Vec::new(),
+            minimized: Vec::new(),
+            unplugged: None,
+            pending_launch_mon: 0,
+            natural: HashMap::new(),
+            hidden_width: HashMap::new(),
+        }
+    }
+
     fn mon_by_hmon(&self, raw: isize) -> Option<usize> {
         self.monitors.iter().position(|m| m.hmon == raw)
     }
@@ -5114,42 +5170,129 @@ impl Manager {
         ((area, outer, peek), vertical)
     }
 
-    /// Map a global (shared-mode) workspace index to (monitor, local workspace).
-    /// Numbering starts at the primary monitor and rotates outward, so ws1 is
-    /// always on the user's main screen. In per_monitor mode it targets the
-    /// currently-focused monitor.
-    fn global_to_ml(&self, i: usize) -> (usize, usize) {
+    /// Workspace `i` (0-based) as (monitor, local workspace); None when there is
+    /// no such workspace. In per_monitor mode it is one of the focused monitor.
+    fn global_to_ml(&self, i: usize) -> Option<(usize, usize)> {
         self.global_to_ml_at(i, self.focused_mon)
     }
 
     /// `global_to_ml` with `focus` standing in for the focused monitor, so a
     /// burst of queued switches can be resolved against where the earlier
     /// ones in it would have left focus (see `fold_switches`).
-    fn global_to_ml_at(&self, i: usize, focus: usize) -> (usize, usize) {
+    fn global_to_ml_at(&self, i: usize, focus: usize) -> Option<(usize, usize)> {
         if self.cfg.per_monitor {
-            (focus.min(self.monitors.len().saturating_sub(1)), i)
+            let mi = focus.min(self.monitors.len().saturating_sub(1));
+            (i < self.monitors.get(mi)?.workspaces.len()).then_some((mi, i))
         } else {
-            let n = self.monitors.len().max(1);
-            ((self.primary + (i % n)) % n, i / n)
+            self.slot_of(i)
         }
     }
 
-    /// The focused (HMONITOR, local workspace), for `note_back`.
-    fn place(&self) -> (isize, usize) {
+    /// Shared mode: where the workspace with this number is.
+    fn slot_of(&self, number: usize) -> Option<(usize, usize)> {
+        self.monitors.iter().enumerate().find_map(|(mi, m)| {
+            let wi = m.workspaces.iter().position(|w| w.number == number)?;
+            Some((mi, wi))
+        })
+    }
+
+    /// Make `fresh` (every screen, left to right, the main one at `primary`) the
+    /// monitors, with the workspaces the config puts on each, and move the old
+    /// workspaces there whole: windows, focus, layout, splits, strip. `by_number`
+    /// (shared mode) sends each to where its number is now, the focus with it,
+    /// and every other monitor shows the workspace of its own used last. Else
+    /// each stays on its screen. No window is ever dropped. Model only: the
+    /// caller shows, hides and tiles.
+    fn arrange(&mut self, fresh: Vec<Monitor>, primary: usize, by_number: bool) {
+        let focused = (!self.monitors.is_empty()).then(|| self.place());
+        let focused_hmon = self.monitors.get(self.focused_mon).map_or(0, |m| m.hmon);
+        let shown: Vec<usize> = (0..self.monitors.len())
+            .map(|mi| self.ml_to_global(mi, self.monitors[mi].active))
+            .collect();
+        let old = std::mem::replace(&mut self.monitors, fresh);
+        self.primary = primary;
+        let plan = self.cfg.workspaces_on(self.monitors.len(), primary);
+        for (m, numbers) in self.monitors.iter_mut().zip(plan) {
+            m.workspaces = (numbers.into_iter())
+                .map(|number| Workspace {
+                    number,
+                    ..Workspace::new()
+                })
+                .collect();
+        }
+        let fallback = self.mon_by_hmon(focused_hmon).unwrap_or(primary);
+        self.focused_mon = fallback;
+        let mut homeless = Vec::new();
+        for m in old {
+            let same = self.mon_by_hmon(m.hmon);
+            if let Some(mi) = same.filter(|_| !by_number) {
+                let now = &mut self.monitors[mi];
+                now.back = m.back;
+                if m.active < now.workspaces.len() {
+                    now.active = m.active;
+                }
+            }
+            for (wi, ws) in m.workspaces.into_iter().enumerate() {
+                let home = if by_number {
+                    self.slot_of(ws.number)
+                } else {
+                    same.map(|mi| (mi, wi))
+                };
+                match home.and_then(|(mi, wi)| self.monitors[mi].workspaces.get_mut(wi)) {
+                    Some(slot) if slot.windows.is_empty() => {
+                        *slot = Workspace {
+                            number: slot.number,
+                            ..ws
+                        };
+                    }
+                    _ => homeless.push((same, wi, ws)),
+                }
+            }
+        }
+        // A workspace that is no more (a lower count, a gone screen's own): its
+        // windows go to its screen's first one, else to the focused screen's,
+        // the same-numbered one when each monitor has its own.
+        for (same, wi, ws) in homeless {
+            let (mi, wi) = match same {
+                Some(mi) => (mi, 0),
+                None => (fallback, if by_number { 0 } else { wi }),
+            };
+            let list = &mut self.monitors[mi].workspaces;
+            let wi = wi.min(list.len() - 1);
+            list[wi].take_in(ws);
+        }
+        if by_number {
+            for m in &mut self.monitors {
+                let used = |&wi: &usize| {
+                    let n = m.workspaces[wi].number;
+                    (self.recent.iter().position(|&r| r == n), shown.contains(&n))
+                };
+                // Reversed: max_by_key keeps the last of equals.
+                m.active = (0..m.workspaces.len()).rev().max_by_key(used).unwrap_or(0);
+            }
+            if let Some((mi, wi)) = focused.and_then(|n| self.slot_of(n)) {
+                self.focused_mon = mi;
+                self.monitors[mi].active = wi;
+            }
+        }
+    }
+
+    /// The focused workspace's number, for `note_place`.
+    fn place(&self) -> usize {
         let (mi, a, _) = self.focused();
-        (self.monitors.get(mi).map_or(0, |m| m.hmon), a)
+        self.ml_to_global(mi, a)
     }
 
     /// After every command: if it moved the focus off workspace `from`, that is
     /// the one to go back to. Per monitor only a switch on the same monitor
     /// counts, and `switch_plain` notes those.
-    fn note_back(&mut self, from: (isize, usize)) {
-        if self.cfg.per_monitor || self.place() == from {
+    fn note_place(&mut self, from: usize) {
+        let to = self.place();
+        if self.cfg.per_monitor || to == from {
             return;
         }
-        if let Some(m) = self.monitors.get_mut(self.focused_mon) {
-            m.back = Some(from);
-        }
+        self.recent.retain(|&n| n != from && n != to);
+        self.recent.extend([from, to]);
     }
 
     /// Where the key of workspace `to` goes: there, or back to where the focus
@@ -5159,10 +5302,14 @@ impl Manager {
         if !self.cfg.workspace_back_and_forth || to != (mi, a) {
             return to;
         }
-        let back = self.monitors.get(mi).and_then(|m| m.back);
-        back.and_then(|(hmon, ws)| Some((self.mon_by_hmon(hmon)?, ws)))
-            .filter(|&(mi, ws)| ws < self.monitors[mi].workspaces.len())
-            .unwrap_or(to)
+        let back = if self.cfg.per_monitor {
+            let m = &self.monitors[mi];
+            (m.back.filter(|&wi| wi < m.workspaces.len())).map(|wi| (mi, wi))
+        } else {
+            let here = self.place();
+            (self.recent.iter().rev().filter(|&&n| n != here)).find_map(|&n| self.slot_of(n))
+        };
+        back.unwrap_or(to)
     }
 
     /// Where `cmd` would switch, resolved exactly as `process` resolves a
@@ -5172,13 +5319,10 @@ impl Manager {
     fn switch_step(&self, cmd: &Cmd, focus: usize, on: Option<(usize, usize)>) -> SwitchStep {
         let (mi, ws) = match *cmd {
             Cmd::Switch(i) | Cmd::GoTo(i) => {
-                if i >= self.cfg.workspaces || self.monitors.is_empty() {
+                let known = i < self.cfg.workspaces;
+                let Some((mi, local)) = self.global_to_ml_at(i, focus).filter(|_| known) else {
                     return SwitchStep::NoOp;
-                }
-                let (mi, local) = self.global_to_ml_at(i, focus);
-                if mi >= self.monitors.len() || local >= self.monitors[mi].workspaces.len() {
-                    return SwitchStep::NoOp;
-                }
+                };
                 match on {
                     _ if matches!(cmd, Cmd::GoTo(_)) => (mi, local),
                     None => self.or_back((mi, local)),
@@ -5256,12 +5400,10 @@ impl Manager {
     /// monitor's local workspace belongs to.
     fn ml_to_global(&self, mi: usize, local: usize) -> usize {
         if self.cfg.per_monitor {
-            local
-        } else {
-            let n = self.monitors.len().max(1);
-            let off = (mi + n - self.primary % n) % n;
-            local * n + off
+            return local;
         }
+        let ws = self.monitors.get(mi).and_then(|m| m.workspaces.get(local));
+        ws.map_or(local, |w| w.number)
     }
 
     /// Locate a tracked window as (monitor index, workspace index).
@@ -6026,8 +6168,8 @@ unsafe extern "system" fn monitor_enum_proc(
     BOOL(1)
 }
 
-/// Every monitor sorted left-to-right, each with one placeholder workspace
-/// (distribute_workspaces sets the real counts).
+/// Every monitor sorted left-to-right, without workspaces (`Manager::arrange`
+/// gives them theirs).
 unsafe fn enumerate_monitors() -> Vec<Monitor> {
     let mut raw: Vec<(isize, RECT, RECT)> = Vec::new();
     let _ = EnumDisplayMonitors(
@@ -6043,7 +6185,7 @@ unsafe fn enumerate_monitors() -> Vec<Monitor> {
     raw.sort_by_key(|m| m.1.left); // left-to-right
     raw.into_iter()
         .map(|(h, full, wa)| {
-            let mut m = Monitor::new(h, wa, 1);
+            let mut m = Monitor::new(h, wa);
             m.full = full;
             m
         })
@@ -6054,53 +6196,6 @@ unsafe fn enumerate_monitors() -> Vec<Monitor> {
 unsafe fn primary_index(monitors: &[Monitor]) -> usize {
     let hmon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTONEAREST).0 as isize;
     monitors.iter().position(|m| m.hmon == hmon).unwrap_or(0)
-}
-
-/// Set each monitor's workspace count. In `per_monitor` mode every monitor gets
-/// `total` workspaces; in shared mode `total` is the GLOBAL number, distributed
-/// round-robin from the primary monitor outward (so it's a total, not per-screen).
-/// Existing workspaces (and their windows) are preserved.
-fn distribute_workspaces(
-    monitors: &mut [Monitor],
-    primary: usize,
-    total: usize,
-    per_monitor: bool,
-) {
-    let n = monitors.len().max(1);
-    for (idx, m) in monitors.iter_mut().enumerate() {
-        let count = if per_monitor {
-            total
-        } else {
-            let off = (idx + n - primary % n) % n;
-            if off >= total {
-                0
-            } else {
-                (total - 1 - off) / n + 1
-            }
-        }
-        .max(1);
-        while m.workspaces.len() < count {
-            m.workspaces.push(Workspace::new());
-        }
-        // Shrinking: don't lose windows on removed workspaces — fold them into
-        // the first workspace so they stay managed.
-        while m.workspaces.len() > count {
-            let extra = m.workspaces.pop().unwrap();
-            m.workspaces[0].windows.extend(extra.windows);
-            m.workspaces[0].floating.extend(extra.floating);
-            // Carry the focus too when workspace 0 has none, or the folded
-            // windows arrive with focus pointing at whatever happened to be
-            // first (review B-14). `splits` is deliberately NOT carried: those
-            // ratios describe a different set of tiled windows and would place
-            // the merged set wrongly.
-            if m.workspaces[0].focused == 0 {
-                m.workspaces[0].focused = extra.focused;
-            }
-        }
-        if m.active >= m.workspaces.len() {
-            m.active = 0;
-        }
-    }
 }
 
 /// Recompute every monitor's tiling work area from its base (taskbar-excluded)
@@ -12553,7 +12648,7 @@ unsafe fn switch_plain(mgr: &mut Manager, mi: usize, old: usize, n: usize) {
         }
     }
     mgr.monitors[mi].active = n;
-    mgr.monitors[mi].back = Some((mgr.monitors[mi].hmon, old));
+    mgr.monitors[mi].back = Some(old);
     {
         let ws = &mgr.monitors[mi].workspaces[n].windows;
         for &h in ws.iter() {
@@ -12891,137 +12986,37 @@ unsafe fn switch_monitor_workspace(mgr: &mut Manager, mi: usize, n: usize) {
     bump_follow_settle();
 }
 
-/// Re-enumerate monitors after a display change. Preserves each surviving
-/// monitor's active workspace and re-homes tracked windows, keeping their
-/// workspace index when the monitor still exists.
+/// Re-enumerate monitors after a display change and give each the workspaces
+/// that belong there now, windows and all (`Manager::arrange`).
 unsafe fn refresh_monitors(mgr: &mut Manager) {
     // Cached workspace snapshots are tied to the old monitor handles/resolution
     // and are invalid after a display change — drop them all. Cold window
     // snapshots too: tiles change size and re-park against the new monitors.
     snap_clear();
     cold_clear();
-    // Snapshot tracked windows BEFORE the rebuild. Each window remembers the
-    // GLOBAL workspace number it lived on (computed against the OLD layout), so
-    // when a monitor is unplugged its windows keep their workspace identity and
-    // collate onto a surviving monitor instead of all collapsing onto that
-    // monitor's active workspace.
-    let old_n = mgr.monitors.len().max(1);
-    let old_primary = mgr.primary;
-    let per_monitor = mgr.cfg.per_monitor;
-    // Remember which physical monitor was focused — its index shifts when a
-    // monitor to its left is removed, so a bare range-clamp would leave focus
-    // (and the per-monitor gone-window fallback) pointing at the wrong screen.
-    let old_focused_hmon = mgr
-        .monitors
-        .get(mgr.focused_mon)
-        .map(|m| m.hmon)
-        .unwrap_or(0);
-    // (old hmon, old local wi, old global ws, hwnd, floating?)
-    let mut tracked: Vec<(isize, usize, usize, isize, bool)> = Vec::new();
-    let mut old_active: Vec<(isize, usize)> = Vec::new();
-    for (mi, mon) in mgr.monitors.iter().enumerate() {
-        old_active.push((mon.hmon, mon.active));
-        for (wi, ws) in mon.workspaces.iter().enumerate() {
-            let global = if per_monitor {
-                wi
-            } else {
-                let off = (mi + old_n - old_primary % old_n) % old_n;
-                wi * old_n + off
-            };
-            for &h in &ws.windows {
-                let floating = ws.floating.contains(&h);
-                tracked.push((mon.hmon, wi, global, h, floating));
-            }
+    for ws in mgr.monitors.iter_mut().flat_map(|m| &mut m.workspaces) {
+        ws.windows.retain(|&h| tracked_window_alive(hwnd_from(h)));
+        ws.floating.retain(|h| ws.windows.contains(h));
+        if !ws.windows.contains(&ws.focused) {
+            ws.focused = 0;
+            ws.focused = focus_target(ws);
         }
     }
-    // Scrolling strips go where their windows go: by global workspace number
-    // in shared mode, by (HMONITOR, local workspace) per monitor. Windows
-    // re-home below in their old order, so a surviving workspace keeps its
-    // columns, widths and scroll position; ids of windows that went elsewhere
-    // are pruned when touched, and windows arriving from a gone monitor are
-    // columns of their own at the end. A runtime layout switch goes along with
-    // its strip (#28); every other workspace's layout follows its new
-    // position (#33).
-    let mut strips: Vec<(isize, usize, usize, Strip, Option<&'static str>)> = Vec::new();
-    for (mi, mon) in mgr.monitors.iter_mut().enumerate() {
-        for (wi, ws) in mon.workspaces.iter_mut().enumerate() {
-            let global = wi * old_n + (mi + old_n - old_primary % old_n) % old_n;
-            strips.push((
-                mon.hmon,
-                wi,
-                global,
-                std::mem::take(&mut ws.strip),
-                ws.layout,
-            ));
-        }
-    }
-    let mut fresh = enumerate_monitors();
+    let fresh = enumerate_monitors();
     let primary = primary_index(&fresh);
-    distribute_workspaces(&mut fresh, primary, mgr.cfg.workspaces, mgr.cfg.per_monitor);
-    for mon in fresh.iter_mut() {
-        if let Some((_, a)) = old_active.iter().find(|(hm, _)| *hm == mon.hmon) {
-            if *a < mon.workspaces.len() {
-                mon.active = *a;
-            }
-        }
+    let gone: Vec<isize> = (mgr.monitors.iter())
+        .filter(|m| !fresh.iter().any(|f| f.hmon == m.hmon))
+        .filter_map(|m| m.workspaces.get(m.active))
+        .flat_map(|ws| ws.windows.iter().copied())
+        .collect();
+    if !gone.is_empty() {
+        let since = (Instant::now(), Vec::new());
+        mgr.unplugged.get_or_insert(since).1.extend(gone);
     }
-    reserve_bar(&mut fresh, &mgr.cfg);
-    mgr.monitors = fresh;
-    mgr.primary = primary;
+    mgr.arrange(fresh, primary, !mgr.cfg.per_monitor);
+    reserve_bar(&mut mgr.monitors, &mgr.cfg);
     // New monitors / work areas: new crop targets, every old crop stale.
     wp_publish(&mgr.monitors, &mgr.cfg, WP_DEBOUNCE, false);
-    // Re-resolve focus to the same physical monitor (its index may have moved);
-    // fall back to primary if that screen is gone. Must run before any
-    // global_to_ml below — it reads focused_mon in per_monitor mode.
-    mgr.focused_mon = mgr
-        .mon_by_hmon(old_focused_hmon)
-        .unwrap_or(primary)
-        .min(mgr.monitors.len().saturating_sub(1));
-    for (hmon, wi, global, strip, layout) in strips {
-        let at = if per_monitor {
-            mgr.mon_by_hmon(hmon).map(|mi| (mi, wi))
-        } else {
-            Some(mgr.global_to_ml(global))
-        };
-        if let Some(ws) = at.and_then(|(mi, l)| mgr.monitors.get_mut(mi)?.workspaces.get_mut(l)) {
-            ws.strip = strip;
-            ws.layout = layout;
-        }
-    }
-    for (old_hmon, wi, global, h, floating) in tracked {
-        if !tracked_window_alive(hwnd_from(h)) {
-            continue;
-        }
-        let (mi, target_wi) = if per_monitor {
-            // Per-monitor: workspaces are independent per screen. A surviving
-            // monitor keeps its exact local workspace; a window from a gone
-            // monitor falls to the focused monitor's same-numbered workspace.
-            if let Some(mi) = mgr.mon_by_hmon(old_hmon) {
-                (mi, wi.min(mgr.monitors[mi].workspaces.len() - 1))
-            } else {
-                let (mi, local) = mgr.global_to_ml(global);
-                (mi, local.min(mgr.monitors[mi].workspaces.len() - 1))
-            }
-        } else {
-            // Shared mode: the global workspace number is the invariant, not the
-            // physical monitor. Re-map EVERY window through its saved global —
-            // when primary/monitor-count changes, a surviving monitor's local
-            // index no longer equals the old global number, so keeping `wi`
-            // would misplace windows.
-            let (mi, local) = mgr.global_to_ml(global);
-            (mi, local.min(mgr.monitors[mi].workspaces.len() - 1))
-        };
-        let ws = &mut mgr.monitors[mi].workspaces[target_wi];
-        if !ws.windows.contains(&h) {
-            ws.windows.push(h);
-            if floating && !ws.floating.contains(&h) {
-                ws.floating.push(h);
-            }
-            if ws.focused == 0 && !scratch_hidden(h) {
-                ws.focused = h;
-            }
-        }
-    }
     normalize_visibility(mgr);
     log_monitors(mgr);
     // New view widths, and new full rects: the retile re-parks against the
@@ -13040,6 +13035,34 @@ unsafe fn refresh_monitors(mgr: &mut Manager) {
             }
         }
     }
+}
+
+/// Did Windows minimise `h` itself, because its screen went away at `since`?
+/// It does so around the display change, before or after it.
+fn minimized_by_unplug(h: isize, since: Instant, minimized: &[(isize, Instant)]) -> bool {
+    let margin = std::time::Duration::from_secs(2);
+    (minimized.iter()).any(|&(w, at)| w == h && at + margin >= since)
+}
+
+/// Windows 11 minimises the windows of a screen that goes away and moves
+/// windows back to one that returns, both a moment after the display change.
+/// With that over: bring back what it minimised, and place every tile again.
+unsafe fn display_settled(mgr: &mut Manager) {
+    if let Some((since, windows)) = mgr.unplugged.take() {
+        SUPPRESS.store(true, Ordering::Relaxed);
+        for h in windows {
+            if mgr.locate(h).is_some()
+                && IsIconic(hwnd_from(h)).as_bool()
+                && minimized_by_unplug(h, since, &mgr.minimized)
+            {
+                let _ = ShowWindow(hwnd_from(h), SW_SHOWNOACTIVATE);
+            }
+        }
+        SUPPRESS.store(false, Ordering::Relaxed);
+        normalize_visibility(mgr);
+    }
+    ensure_visible_all(mgr);
+    retile_all(mgr);
 }
 
 /// Show every window of an active workspace and hide every other one, after
@@ -13125,12 +13148,13 @@ unsafe fn log_monitors(mgr: &Manager) {
     };
     for (i, m) in mgr.monitors.iter().enumerate() {
         log_debug!(
-            "monitor {i}: hmon={:#x} full={:?} work={:?} dpi={} layout={} active={} primary={} workspace_mode={mode}",
+            "monitor {i}: hmon={:#x} full={:?} work={:?} dpi={} layout={} workspaces={:?} active={} primary={} workspace_mode={mode}",
             m.hmon,
             m.full,
             m.work_area,
             monitor_dpi(m.hmon),
             mgr.active_layout(i),
+            m.workspaces.iter().map(|w| w.number + 1).collect::<Vec<_>>(),
             m.active,
             i == mgr.primary
         );
@@ -13720,7 +13744,9 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                                 // workspace past `workspaces` used to index past
                                 // this monitor's list below and abort the WM.
                                 let last = mgr.cfg.workspaces.saturating_sub(1);
-                                (mi, wi) = mgr.global_to_ml(rule_ws.min(last));
+                                if let Some(at) = mgr.global_to_ml(rule_ws.min(last)) {
+                                    (mi, wi) = at;
+                                }
                             }
                         }
                     }
@@ -14096,6 +14122,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             }
             // Which animations were on: their caches are current (below).
             let (slid, glided) = (slide_enabled(&mgr.cfg), glide_enabled(&mgr.cfg));
+            let was_per_monitor = mgr.cfg.per_monitor;
             mgr.cfg = *cfg;
             // The file wins over runtime layout switches on EVERY reload, as
             // it did while the layout was global (the diff above saw the
@@ -14126,14 +14153,15 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 // Apply new workspace counts / mode, then recompute work areas
                 // for the (possibly changed) bar height. Bars themselves are
                 // recreated on the main thread (WM_RELOAD -> ensure_bars).
-                distribute_workspaces(
-                    &mut mgr.monitors,
-                    mgr.primary,
-                    mgr.cfg.workspaces,
-                    mgr.cfg.per_monitor,
-                );
-                // A lower count folds removed workspaces into workspace 0,
-                // and can make it the active one: their visibility flips.
+                let plan = mgr.cfg.workspaces_on(mgr.monitors.len(), mgr.primary);
+                let now = |m: &Monitor| m.workspaces.iter().map(|w| w.number).collect::<Vec<_>>();
+                if !mgr.monitors.iter().map(now).eq(plan) {
+                    let fresh = mgr.monitors.iter().map(Monitor::bare).collect();
+                    let shared = !was_per_monitor && !mgr.cfg.per_monitor;
+                    mgr.arrange(fresh, mgr.primary, shared);
+                }
+                // A workspace that moved, or a lower count folding one into
+                // another, can change what is shown: their visibility flips.
                 normalize_visibility(mgr);
                 reserve_bar(&mut mgr.monitors, &mgr.cfg);
             }
@@ -14297,10 +14325,9 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if h == 0 {
                 return;
             }
-            let (mut to_mi, mut to_local) = mgr.global_to_ml(i);
-            if to_mi >= mgr.monitors.len() || to_local >= mgr.monitors[to_mi].workspaces.len() {
+            let Some((mut to_mi, mut to_local)) = mgr.global_to_ml(i) else {
                 return;
-            }
+            };
             if matches!(cmd, Cmd::MoveToWs(_)) {
                 (to_mi, to_local) = mgr.or_back((to_mi, to_local));
             }
@@ -14419,6 +14446,9 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             // DWM surface: cold until it is placed on screen again.
             if IsIconic(hwnd_from(h)).as_bool() {
                 warm_forget(h);
+                mgr.minimized
+                    .retain(|m| m.1.elapsed() < std::time::Duration::from_secs(10));
+                mgr.minimized.push((h, Instant::now()));
             }
             // Resolved now, not when the event fired: commands queued ahead
             // of this one (MoveToWs, Remove, a switch) can move h.
@@ -14436,6 +14466,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             }
         }
         Cmd::RefreshMonitors => refresh_monitors(mgr),
+        Cmd::DisplaySettled => display_settled(mgr),
         Cmd::RefreshWorkAreas => refresh_work_areas(mgr),
         Cmd::DragUnmaximize(h, r) => {
             // The hook predicted this rect; do the parts that can block here.
@@ -20438,27 +20469,17 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
 fn manager_loop(cfg: Config) {
     raise_current_thread(ThreadRole::Manager);
     let mut mgr = unsafe {
-        let mut monitors = enumerate_monitors();
-        // The main monitor (contains the origin 0,0) owns workspace 1 and gets
-        // initial focus.
+        let monitors = enumerate_monitors();
+        // The main monitor (contains the origin 0,0) gets initial focus.
         let primary = primary_index(&monitors);
-        distribute_workspaces(&mut monitors, primary, cfg.workspaces, cfg.per_monitor);
-        if cfg.persist_state {
-            for (monitor, active) in monitors.iter_mut().zip(load_active_state()) {
+        let mut m = Manager::new(cfg);
+        m.arrange(monitors, primary, true);
+        if m.cfg.persist_state {
+            for (monitor, active) in m.monitors.iter_mut().zip(load_active_state()) {
                 monitor.active = active.min(monitor.workspaces.len().saturating_sub(1));
             }
         }
-        reserve_bar(&mut monitors, &cfg);
-        let mut m = Manager {
-            monitors,
-            focused_mon: primary,
-            primary,
-            tiling: cfg.start_tiled,
-            cfg,
-            pending_launch_mon: 0,
-            natural: HashMap::new(),
-            hidden_width: HashMap::new(),
-        };
+        reserve_bar(&mut m.monitors, &m.cfg);
         log_monitors(&m);
         assign_existing_windows(&mut m);
         // Into MANAGED before the startup placement, not after it: an app
@@ -20605,7 +20626,7 @@ fn manager_loop(cfg: Config) {
             }
         }
         let t1 = probe.map(|_| Instant::now());
-        mgr.note_back(place_before);
+        mgr.note_place(place_before);
         strip_after_command(&mut mgr);
         unsafe {
             claim_empty_focus(&mgr, focus_before);
@@ -28829,34 +28850,31 @@ mod tests {
     // they replaced — a window dropped from `floating`, or left owned by the
     // monitor it is no longer on — is now checkable in CI.
 
-    fn test_manager(monitors: usize, workspaces: usize) -> Manager {
-        let mons = (0..monitors)
-            .map(|i| {
-                Monitor::new(
-                    0x1000 + i as isize,
-                    RECT {
-                        left: i as i32 * 1920,
-                        top: 0,
-                        right: (i as i32 + 1) * 1920,
-                        bottom: 1080,
-                    },
-                    workspaces,
-                )
+    /// Screens side by side, 1920 x 1080 each, no workspaces yet.
+    fn screens(hmons: &[isize]) -> Vec<Monitor> {
+        (hmons.iter().zip(0..))
+            .map(|(&hmon, i)| {
+                let area = RECT {
+                    left: i * 1920,
+                    top: 0,
+                    right: (i + 1) * 1920,
+                    bottom: 1080,
+                };
+                Monitor::new(hmon, area)
             })
-            .collect();
+            .collect()
+    }
+
+    fn test_manager(monitors: usize, workspaces: usize) -> Manager {
         // INDEX is a global mirror of membership; tests must not inherit a
         // previous test's snapshot, and `locate` falls back to a linear scan.
         *INDEX.lock().unwrap() = None;
-        Manager {
-            monitors: mons,
-            focused_mon: 0,
-            primary: 0,
-            tiling: true,
-            cfg: Config::defaults(),
-            pending_launch_mon: 0,
-            natural: HashMap::new(),
-            hidden_width: HashMap::new(),
-        }
+        let hmons: Vec<isize> = (0..monitors).map(|i| 0x1000 + i as isize).collect();
+        let mut mgr = Manager::new(Config::defaults());
+        let count = std::mem::replace(&mut mgr.cfg.workspaces, monitors * workspaces);
+        mgr.arrange(screens(&hmons), 0, true);
+        mgr.cfg.workspaces = count;
+        mgr
     }
 
     /// Every tracked window appears exactly once across every workspace, and
@@ -29031,7 +29049,9 @@ mod tests {
         add(&mut mgr, 0, 2, 0xA, false);
         add(&mut mgr, 0, 2, 0xB, true);
         mgr.monitors[0].workspaces[2].focused = 0xB;
-        distribute_workspaces(&mut mgr.monitors, 0, 1, true);
+        mgr.cfg.workspaces = 1;
+        let fresh = mgr.monitors.iter().map(Monitor::bare).collect();
+        mgr.arrange(fresh, 0, true);
         assert_eq!(mgr.monitors[0].workspaces.len(), 1);
         assert_eq!(mgr.locate(0xA), Some((0, 0)));
         assert!(
@@ -29177,7 +29197,7 @@ mod tests {
             mgr.focused_mon = mi;
             mgr.monitors[mi].active = ws;
         }
-        mgr.note_back(from);
+        mgr.note_place(from);
         let (mi, ws, _) = mgr.focused();
         (mi, ws)
     }
@@ -29205,17 +29225,165 @@ mod tests {
         let mut mgr = test_manager(2, 3);
         assert_eq!(press(&mut mgr, Cmd::Switch(1)), (1, 0));
         assert_eq!(press(&mut mgr, Cmd::Switch(1)), (0, 0));
-        // A screen that is gone, or a workspace that is: stay.
-        for back in [(0xDEAD, 0), (mgr.monitors[1].hmon, 9)] {
-            mgr.monitors[0].back = Some(back);
-            assert_eq!(mgr.or_back((0, 0)), (0, 0));
-        }
+        // A workspace that is gone: the one before it, or stay.
+        mgr.recent = vec![3, 99, 0];
+        assert_eq!(mgr.or_back((0, 0)), (1, 1));
+        mgr.recent = vec![99, 0];
+        assert_eq!(mgr.or_back((0, 0)), (0, 0));
         let mut mgr = test_manager(2, 3);
         mgr.cfg.per_monitor = true;
         let from = mgr.place();
         mgr.focused_mon = 1;
-        mgr.note_back(from);
+        mgr.note_place(from);
         assert_eq!(press(&mut mgr, Cmd::Switch(0)), (1, 0));
+        mgr.monitors[1].back = Some(2);
+        assert_eq!(press(&mut mgr, Cmd::Switch(0)), (1, 2));
+        mgr.monitors[1].back = Some(9);
+        assert_eq!(press(&mut mgr, Cmd::Switch(2)), (1, 2));
+    }
+
+    // ---- workspaces follow the desk -----------------------------------------
+
+    /// The numbers, as the user counts, each monitor has, and the shown ones.
+    fn desk(mgr: &Manager) -> (Vec<Vec<usize>>, Vec<usize>) {
+        let numbers = |m: &Monitor| m.workspaces.iter().map(|w| w.number + 1).collect();
+        let shown = |m: &Monitor| m.workspaces[m.active].number + 1;
+        (
+            mgr.monitors.iter().map(numbers).collect(),
+            mgr.monitors.iter().map(shown).collect(),
+        )
+    }
+
+    /// Two extra screens at the desk, one elsewhere, none on the road. A window
+    /// 0x100 + n lives on workspace n, for every n.
+    fn commuter() -> Manager {
+        let mut mgr = test_manager(1, 10);
+        mgr.cfg.workspaces_3_monitors = "1-2, main 3-8, 9-10".into();
+        mgr.cfg.workspaces_2_monitors = "main 1-8, 9-10".into();
+        mgr.arrange(screens(&[0xA1, 0xA2, 0xA3]), 1, true);
+        for n in 1..=10 {
+            let (mi, wi) = mgr.slot_of(n - 1).unwrap();
+            add(&mut mgr, mi, wi, 0x100 + n as isize, false);
+        }
+        mgr
+    }
+
+    fn assert_windows_kept_their_workspaces(mgr: &Manager) {
+        let all: Vec<isize> = (0x101..=0x10A).collect();
+        assert_model_sound(mgr, &all);
+        for h in all {
+            let (mi, wi) = mgr.locate(h).unwrap();
+            assert_eq!(mgr.ml_to_global(mi, wi) + 1, (h - 0x100) as usize);
+        }
+    }
+
+    #[test]
+    fn undocking_and_docking_moves_the_workspaces_and_keeps_every_window_on_its_own() {
+        let mut mgr = commuter();
+        let docked = vec![vec![1, 2], vec![3, 4, 5, 6, 7, 8], vec![9, 10]];
+        assert_eq!(desk(&mgr).0, docked);
+        // Show 2 on the left, 9 on the right, and work on 5 with a tuned tile.
+        for i in [1, 8, 4] {
+            press(&mut mgr, Cmd::Switch(i));
+        }
+        assert_eq!(desk(&mgr).1, [2, 5, 9]);
+        let five = mgr.slot_of(4).unwrap();
+        let ws = &mut mgr.monitors[five.0].workspaces[five.1];
+        ws.splits = vec![0.7];
+        ws.layout = Some("grid");
+        ws.floating.push(0x105);
+
+        // Both extra screens go: everything on the notebook, still on 5.
+        mgr.arrange(screens(&[0xB1]), 0, true);
+        assert_eq!(desk(&mgr), (vec![(1..=10).collect()], vec![5]));
+        assert_windows_kept_their_workspaces(&mgr);
+        let ws = &mgr.monitors[0].workspaces[4];
+        assert_eq!((&ws.splits[..], ws.layout), (&[0.7][..], Some("grid")));
+        assert_eq!((&ws.floating[..], ws.focused), (&[0x105][..], 0x105));
+        // The same key still goes back to where the user was before.
+        assert_eq!(mgr.or_back((0, 4)), (0, 8));
+
+        // Work on 7 there, then dock through a moment with only two screens,
+        // under new handles: 7 keeps the focus, on the main screen, and the
+        // others show what was last used of theirs.
+        press(&mut mgr, Cmd::Switch(6));
+        mgr.arrange(screens(&[0xC1, 0xC2]), 1, true);
+        assert_eq!(desk(&mgr).0, [vec![9, 10], (1..=8).collect()]);
+        assert_windows_kept_their_workspaces(&mgr);
+        mgr.arrange(screens(&[0xC1, 0xC2, 0xC3]), 1, true);
+        assert_eq!(desk(&mgr), (docked, vec![2, 7, 9]));
+        assert_eq!(mgr.focused(), (1, 4, 0x107));
+        assert_windows_kept_their_workspaces(&mgr);
+    }
+
+    #[test]
+    fn the_focus_follows_its_workspace_to_another_screen() {
+        let mut mgr = commuter();
+        press(&mut mgr, Cmd::Switch(9));
+        assert_eq!(mgr.focused_mon, 2);
+        // Two screens, the main one on the right: 9 and 10 are on the left one.
+        mgr.arrange(screens(&[0xA1, 0xA2]), 1, true);
+        assert_eq!(mgr.focused(), (0, 1, 0x10A));
+        assert_windows_kept_their_workspaces(&mgr);
+    }
+
+    #[test]
+    fn a_workspace_that_is_no_more_hands_its_windows_on() {
+        // Screens without a share have a spare one: 11 and 12 here.
+        let mut mgr = commuter();
+        mgr.cfg.workspaces_3_monitors = "main 1-10".into();
+        mgr.arrange(screens(&[0xA1, 0xA2, 0xA3]), 1, true);
+        assert_eq!(desk(&mgr).0, [vec![11], (1..=10).collect(), vec![12]]);
+        assert_windows_kept_their_workspaces(&mgr);
+        add(&mut mgr, 2, 0, 0xF, true);
+        mgr.arrange(screens(&[0xA2]), 0, true);
+        assert_eq!(mgr.locate(0xF), Some((0, 0)));
+        assert!(mgr.monitors[0].workspaces[0].floating.contains(&0xF));
+        // Fewer workspaces: theirs go to the same screen's first.
+        mgr.cfg.workspaces = 9;
+        let fresh = mgr.monitors.iter().map(Monitor::bare).collect();
+        mgr.arrange(fresh, 0, true);
+        assert_eq!(mgr.locate(0x10A), Some((0, 0)));
+        assert_eq!(mgr.locate(0x109), Some((0, 8)));
+    }
+
+    #[test]
+    fn each_monitors_own_workspaces_stay_on_it_and_a_gone_ones_join_the_focused() {
+        let mut mgr = test_manager(1, 1);
+        mgr.cfg.per_monitor = true;
+        mgr.cfg.workspaces = 3;
+        mgr.arrange(screens(&[0xA1, 0xA2]), 0, false);
+        add(&mut mgr, 0, 1, 0xA, false);
+        add(&mut mgr, 1, 1, 0xB, false);
+        mgr.focused_mon = 1;
+        mgr.monitors[1].active = 1;
+        // The left one goes. The right one's window comes first.
+        mgr.arrange(screens(&[0xA2]), 0, false);
+        assert_eq!(mgr.monitors[0].workspaces[1].windows, [0xB, 0xA]);
+        assert_eq!(mgr.focused(), (0, 1, 0xB));
+        // Switching the mode leaves every window on its screen.
+        mgr.arrange(screens(&[0xA1, 0xA2]), 0, false);
+        mgr.cfg.per_monitor = false;
+        let fresh = mgr.monitors.iter().map(Monitor::bare).collect();
+        mgr.arrange(fresh, 0, false);
+        assert_eq!(desk(&mgr).0, [vec![1, 3], vec![2]]);
+        assert_eq!(mgr.locate(0xA), Some((1, 0)));
+        assert_model_sound(&mgr, &[0xA, 0xB]);
+    }
+
+    #[test]
+    fn only_what_windows_minimised_around_the_unplug_comes_back() {
+        let ms = std::time::Duration::from_millis;
+        let since = Instant::now() + ms(60_000);
+        let log = [
+            (A, since - ms(900)),
+            (B, since + ms(700)),
+            (C, since - ms(5_000)),
+        ];
+        let back = |h| minimized_by_unplug(h, since, &log);
+        assert!(back(A) && back(B));
+        assert!(!back(C), "the user minimised it before");
+        assert!(!back(D), "never minimised");
     }
 
     #[test]
@@ -30948,7 +31116,10 @@ mod tests {
         // (refresh_monitors carries it with the strip, #28).
         let mut fresh: Vec<Monitor> = [0x9000, 0x1000, 0x1001, 0x1002]
             .into_iter()
-            .map(|h| Monitor::new(h, RECT::default(), 1))
+            .map(|h| Monitor {
+                workspaces: vec![Workspace::new()],
+                ..Monitor::new(h, RECT::default())
+            })
             .collect();
         fresh[2].workspaces[0].layout = Some("grid");
         mgr.monitors = fresh;

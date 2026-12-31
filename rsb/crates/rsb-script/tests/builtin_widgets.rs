@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The built-in widgets, the presets and the docs, run for real: a `Runtime`
 //! reading the widget sources straight from `assets/`, a manual clock, fake
 //! service events and fake I/O replies; the same trees drawn through the
@@ -2736,9 +2737,14 @@ fn the_battery_swaps_to_the_time_left_while_hovered() {
 
 #[test]
 fn the_default_bar_follows_the_numeric_spec() {
-    let config = load_preset("default");
+    let mut config = load_preset("default");
     let sheet = preset_sheet("default");
     let mut r = renderer();
+    let plain = draw_pinned(&pinned_rig(&config, pinned_events(true, false)), &sheet, true, &mut r, 1.0);
+    let tray = rect_of(&plain.scene.nodes(), ElementKind::Box, "tray");
+    assert!((tray.x + tray.w - 1913.0).abs() <= 1.0, "without extras the tray ends the bar: {tray:?}");
+    // The record button is an extra the user adds: the preset still has its look.
+    config.bars[0].right.insert(3, config::ZoneItem::new(WidgetRef::parse("record").unwrap()));
     let rig = pinned_rig(&config, pinned_events(true, false));
     let d = draw_pinned(&rig, &sheet, true, &mut r, 1.0);
     let nodes = d.scene.nodes();
@@ -3261,13 +3267,13 @@ fn the_default_preset_follows_the_design() {
     let names = |items: &[config::ZoneItem]| items.iter().map(|i| i.widget.to_string()).collect::<Vec<_>>();
     assert_eq!(names(&bar.left), ["workspaces", "media"]);
     assert_eq!(names(&bar.center), ["memory", "cpu", "dashboard", "clock", "date"]);
-    assert_eq!(names(&bar.right), ["status", "battery", "tray", "record", "power"]);
+    assert_eq!(names(&bar.right), ["status", "battery", "tray", "power"]);
     assert_eq!(bar.center_on.as_deref(), Some("dashboard"));
     assert_eq!((bar.height, bar.floating, bar.reserve), (36, false, true));
     let opt = |w: &str, k: &str| default.widgets[w].values[k].value.clone();
     assert_eq!(opt("workspaces", "style"), s("text"));
     assert_eq!(opt("workspaces", "active_format"), s("-{label}-"));
-    assert_eq!(opt("workspaces", "hide_empty"), b(true));
+    assert_eq!(opt("workspaces", "hide_empty"), b(false));
     assert_eq!(opt("media", "format"), s("{title} - {artist}"));
     assert_eq!(opt("media", "max_width"), Value::Int(320));
     assert_eq!(opt("media", "progress"), b(true));

@@ -91,7 +91,6 @@
         "status",
         "battery",
         "tray",
-        "record",
         "power"
       ],
       "file": "bar.toml",

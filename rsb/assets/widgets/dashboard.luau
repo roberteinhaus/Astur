@@ -1,13 +1,15 @@
 --!strict
+-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 -- The button in the middle of the bar and the panel that grows out of it:
--- quick tiles (power mode, Bluetooth, audio output, apps, record, power menu)
--- and a page for each. A click on the button opens or closes the popup called
+-- quick tiles (power mode, Bluetooth, audio output, apps, power menu, and
+-- record when asked for) and a page for each. A click on the button opens or closes the popup called
 -- "dashboard" on this monitor; `rsb popup launcher` opens the same panel on
 -- the apps page with the search focused. Escape goes back to the tiles from
 -- a page (the tile it came from takes the focus), and closes the panel from
 -- the tiles and from the apps page.
--- The record tile does what the record widget does: it opens Windows' screen
--- recorder, or runs `record_command` (a list such as ["obs64",
+-- The record tile is an extra, there with `record = true` or a
+-- `record_command`. It does what the record widget does: it opens Windows'
+-- screen recorder, or runs `record_command` (a list such as ["obs64",
 -- "--startrecording"], or a string split by the Windows argument rules) when
 -- bar.toml sets one under [widget.dashboard].
 -- Class: item, dashboard, button (the button); panel, dashboard (the panel).
@@ -37,6 +39,7 @@ end
 return rsb.widget {
 	about = { title = "Dashboard", opens = { "dashboard", "launcher", "power" } },
 	options = {
+		record = false,
 		record_command = (nil :: any),
 	},
 	optional = { "record_command" },
@@ -93,6 +96,31 @@ return rsb.widget {
 		end
 
 		local function tiles(): any
+			local second = {
+				tile("apps", "Apps", function()
+					page.value = "apps"
+				end, "apps"),
+			}
+			if props.record or record ~= nil then
+				table.insert(
+					second,
+					tile("video", "Record the screen", function()
+						shown.value = false
+						if record ~= nil then
+							rsb.exec.run(record, { timeout = "20s", max_output = 4096 })
+						else
+							rsb.services.apps:open_uri(RECORDER)
+						end
+					end)
+				)
+			end
+			table.insert(
+				second,
+				tile("power", "Power menu", function()
+					rsb.popups.toggle("power")
+					shown.value = false
+				end)
+			)
 			return rsb.column {
 				class = "tiles",
 				key = "tiles",
@@ -111,21 +139,7 @@ return rsb.widget {
 				},
 				rsb.row {
 					class = "tile-row",
-					tile("apps", "Apps", function()
-						page.value = "apps"
-					end, "apps"),
-					tile("video", "Record the screen", function()
-						shown.value = false
-						if record ~= nil then
-							rsb.exec.run(record, { timeout = "20s", max_output = 4096 })
-						else
-							rsb.services.apps:open_uri(RECORDER)
-						end
-					end),
-					tile("power", "Power menu", function()
-						rsb.popups.toggle("power")
-						shown.value = false
-					end),
+					table.unpack(second),
 				},
 			}
 		end

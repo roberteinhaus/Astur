@@ -19,7 +19,9 @@ A free, portable tiling window manager for Windows 10 and 11, written in Rust.
 
 - Windows tile themselves as you open them, in 10 layouts: dwindle, master,
   columns, rows, grid, monocle, scrolling, vertical scrolling, mosaic and floating.
-- 10 workspaces, up to 20.
+- 10 workspaces, up to 20. You choose which monitor has which, for a desk with
+  two and one with three monitors; plug one in or out and they move, each with
+  its windows ([how](#several-monitors)).
 - Hold Alt and drag anywhere on a window to move it, or right-drag to resize it.
 - A status bar on every monitor: RSB, which you can restyle, give your own
   widgets ([how](https://github.com/roberteinhaus/Astur/blob/main/rsb/docs/tutorial.md))
@@ -78,6 +80,26 @@ Alt+Y steps through the layouts in `layout_cycle`: in Settings > Layout, tick
 the corner box of each layout to keep and drag them into order. Widgets and
 scripts can read the active layout
 ([format](integrations/yasb/README.md#layout-and-workspace-state)).
+
+## Several monitors
+
+By default the workspaces are spread evenly, starting with the main monitor. To
+choose, fill in Settings > Workspaces, or in `astur.conf`:
+
+```ini
+workspaces_3_monitors = 1-2, main 3-8, 9-10
+workspaces_2_monitors = main 1-8, 9-10
+```
+
+Monitors go from left to right; `main` marks the main monitor, and workspaces
+you leave out are there too. One monitor alone has them all. When you undock,
+every window stays on its workspace and the one you were on stays in front;
+docked again, the workspaces go back to their monitors.
+
+Windows 11 minimises the windows of a monitor that is unplugged and moves
+windows itself when it returns. Astur puts both right about a second later. To
+avoid the flicker, turn off both options under Windows Settings > System >
+Display > Multiple displays.
 
 ## Build
 

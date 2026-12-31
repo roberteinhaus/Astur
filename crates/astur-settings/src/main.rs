@@ -1846,6 +1846,26 @@ impl App {
             ],
         );
         c.per_monitor = mode == "per_monitor";
+        if !c.per_monitor {
+            let how = "Monitors from left to right, separated by commas; main marks the main monitor, and workspaces you leave out go there. Example: ";
+            for (label, example, key, v) in [
+                (
+                    "Workspaces on two monitors",
+                    "main 1-8, 9-10",
+                    "workspaces_2_monitors",
+                    &mut c.workspaces_2_monitors,
+                ),
+                (
+                    "Workspaces on three monitors",
+                    "1-2, main 3-8, 9-10",
+                    "workspaces_3_monitors",
+                    &mut c.workspaces_3_monitors,
+                ),
+            ] {
+                let desc = format!("{how}{example}. Empty spreads them evenly.");
+                text(ui, f, (label, desc.as_str(), key), v, "");
+            }
+        }
         toggle(
             ui,
             f,
@@ -6829,6 +6849,8 @@ fn conf_pairs(c: &Config) -> (Pairs, Pairs) {
             .to_string(),
         ),
         ("workspaces", c.workspaces.to_string()),
+        ("workspaces_2_monitors", c.workspaces_2_monitors.clone()),
+        ("workspaces_3_monitors", c.workspaces_3_monitors.clone()),
         ("workspace_keys", ws_keys.join(" ")),
         ("workspace_back_and_forth", b(c.workspace_back_and_forth)),
         ("workspace_names", c.workspace_names.join(", ")),

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `bar.toml`: schema, defaults, presets.
 //!
 //! Every key has a default, so no file at all gives the full default bar.
@@ -259,7 +260,7 @@ fn default_bar(index: usize) -> BarSpec {
         fullscreen: FullscreenMode::Below,
         left: list(&["workspaces", "media"]),
         center: list(&["memory", "cpu", "dashboard", "clock", "date"]),
-        right: list(&["status", "battery", "tray", "record", "power"]),
+        right: list(&["status", "battery", "tray", "power"]),
         center_on: Some("dashboard".into()),
         pos: None,
     }
@@ -274,7 +275,7 @@ fn default_bar_name(index: usize) -> String {
 /// empty screen edge): one bar on every monitor,
 /// top, 36 px, reserved, left `workspaces media`, center `memory cpu
 /// dashboard clock date` centred on `dashboard`, right `status battery tray
-/// record`, preset `default`.
+/// power`, preset `default`.
 pub fn default_config() -> Config {
     Config {
         config_version: CONFIG_VERSION,
