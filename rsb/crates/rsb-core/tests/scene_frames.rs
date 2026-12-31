@@ -177,6 +177,20 @@ fn set_image_size_damages_the_image_node_and_gives_it_its_size() {
 }
 
 #[test]
+fn forgetting_an_image_clears_its_natural_size_and_redraws_once() {
+    let t0 = Instant::now();
+    let mut s = scene_with(BASE, 300, 1.0, Some(boxed(vec![image_element(None, None)])), None, None);
+    s.set_image_size("img-one", 20, 10);
+    frame(&mut s, t0);
+    assert_eq!(node_by_class(&s, "pic").rect.w, 20.0);
+    s.forget_image_size("img-one");
+    assert!(frame(&mut s, at(t0, 5)).dirty.is_some());
+    assert_eq!(node_by_class(&s, "pic").rect.w, 0.0);
+    s.forget_image_size("img-one");
+    assert_eq!(frame(&mut s, at(t0, 10)).dirty, None);
+}
+
+#[test]
 fn a_user_svg_that_arrives_late_is_redrawn() {
     let t0 = Instant::now();
     let mut img = Element::new(ElementKind::Image);

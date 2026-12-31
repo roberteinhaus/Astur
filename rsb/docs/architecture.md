@@ -110,7 +110,8 @@ Rules every thread follows:
    brief flash when started from Explorer); from cmd.exe it stays.
 2. The single-instance mutex (`Local\RSB.Bar`). A second `rsb` says "rsb is
    already running" and exits 0.
-3. The log folder and the panic hook.
+3. The panic hook, then the log folder. If the log cannot be opened, the
+   hook still removes appbars on a panic and reports it to standard error.
 4. The config folder: created and filled on the first run; the type file
    `types\rsb.d.luau` is rewritten at every start when it differs from this
    build's.
@@ -186,7 +187,9 @@ once a minute, on the minute.
 
 A file save: the watch thread sees the change, waits 25 ms for more, and the
 config reader reads and parses the changed file off the UI thread and sends
-the result. A broken file
+the result. To ignore duplicate notices, the reader checks the files in a
+bounded folder scan plus any imports outside it, including missing imports.
+A broken file
 keeps the last good version in effect and puts a plate on the bar
 (`RSB ERROR - style.css:12:5 unknown property 'colr'`); fixing it removes the
 plate. A changed widget file reloads only the widgets that use it. A file that cannot be read (over 1 MiB, locked for good) leaves the old copy running and is logged.
@@ -435,7 +438,9 @@ warning is made after registration, so it knows every registered family.
   thread never gets the pixels. When the media service's `art` changes, the
   old `rsb-image:media/<n>` key is dropped from the renderer by exact key
   (`media/1` leaves `media/10` alone). `App::remove_app_images` drops every
-  `rsb-image:apps/` picture once no open popup uses them.
+  `rsb-image:apps/` picture once no open popup uses them. Both paths also
+  discard the image sizes in every bar and popup, even if the renderer
+  already evicted the pixels.
 
 ## Sandbox and permissions
 

@@ -220,17 +220,9 @@ impl Log for FileLogger {
     fn flush(&self) {}
 }
 
-/// Opens the log folder, installs the logger and the panic hook. Call once,
-/// before anything else logs. An error is returned for the caller to print;
-/// the bar still runs (unlogged) rather than refusing to start.
+/// Install the panic hook first: the bar still runs and reserves screen
+/// space when opening the log fails. Call once, before anything else logs.
 pub fn init(dir: &Path) -> Result<PathBuf, String> {
-    let file = RotatingFile::open(dir, Rotation::default()).map_err(|e| format!("cannot open the log folder: {e}"))?;
-    if LOGGER.set(FileLogger { file: Mutex::new(file) }).is_err() {
-        return Err("the logger is already installed".into());
-    }
-    let logger = LOGGER.get().expect("the logger was just set");
-    log::set_logger(logger).map_err(|e| format!("cannot install the logger: {e}"))?;
-    log::set_max_level(LevelFilter::Info);
     std::panic::set_hook(Box::new(|info| {
         let place =
             info.location().map_or_else(|| "an unknown place".to_string(), |l| format!("{}:{}", l.file(), l.line()));
@@ -249,12 +241,21 @@ pub fn init(dir: &Path) -> Result<PathBuf, String> {
         );
         match LOGGER.get() {
             Some(l) => l.write_now(&line),
-            None => eprintln!("{line}"),
+            None => {
+                let _ = writeln!(io::stderr(), "{line}");
+            }
         }
         // An aborted process cannot unregister its appbars, and the shell would keep the space.
         rsb_win::remove_all_appbars();
         std::process::abort();
     }));
+    let file = RotatingFile::open(dir, Rotation::default()).map_err(|e| format!("cannot open the log folder: {e}"))?;
+    if LOGGER.set(FileLogger { file: Mutex::new(file) }).is_err() {
+        return Err("the logger is already installed".into());
+    }
+    let logger = LOGGER.get().expect("the logger was just set");
+    log::set_logger(logger).map_err(|e| format!("cannot install the logger: {e}"))?;
+    log::set_max_level(LevelFilter::Info);
     Ok(file_path(dir, 0))
 }
 

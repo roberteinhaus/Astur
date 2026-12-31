@@ -58,6 +58,11 @@ impl Dib {
                 }
             };
             let old = SelectObject(dc, bmp.into());
+            if old.0.is_null() {
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(dc);
+                return Err(WinError::Call { call: "SelectObject", message: "could not select the bitmap".into() });
+            }
             Ok(Dib { dc, bmp, old, bits: bits as *mut u8, width, height })
         }
     }

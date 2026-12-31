@@ -128,12 +128,14 @@ fn widget_files(dir: &Path) -> BTreeSet<String> {
     out
 }
 
-/// The version of every file a rebuild reads: `bar.toml`, `style.css` and the
-/// files of the preset in use (`preset`, when it is the user's own) always,
-/// then each `.css` file under the folder (the style chain, its imports
-/// included) and each `presets\*.toml`, found by name and in path order. A
-/// rebuild of the same bytes shows nothing new.
+/// Versions of the bar, its preset and a bounded scan of other CSS and preset files.
 type Print = Vec<(String, FileHash)>;
+
+struct Snapshot {
+    scanned: Print,
+    /// Imports outside the scan, including ones that did not exist at build time.
+    extra: Print,
+}
 
 /// Most style files looked at, so a folder full of them stays cheap.
 const MAX_PRINT_FILES: usize = 32;
@@ -144,6 +146,9 @@ fn fingerprint(dir: &Path, preset: &str) -> Print {
         let mut names: Vec<_> = entries.filter_map(Result::ok).collect();
         names.sort_by_key(|e| e.file_name());
         for e in names {
+            if out.len() >= MAX_PRINT_FILES {
+                break;
+            }
             let path = e.path();
             let name = e.file_name().to_string_lossy().to_ascii_lowercase();
             if path.is_dir() {
@@ -155,7 +160,6 @@ fn fingerprint(dir: &Path, preset: &str) -> Print {
                 || (depth == 1
                     && name.ends_with(".toml")
                     && at.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PRESETS_DIR))))
-                && out.len() < MAX_PRINT_FILES
                 && let Ok(rel) = path.strip_prefix(root)
             {
                 let rel = rel.to_string_lossy().replace('\\', "/");
@@ -255,7 +259,7 @@ struct Worker {
     /// Which font files the UI already has.
     fonts: FontCache,
     /// What the last rebuild read; the same bytes again are not rebuilt.
-    print: Option<Print>,
+    print: Option<Snapshot>,
     /// The version of `installed.json` the widgets run with.
     manifest: FileHash,
 }
@@ -274,7 +278,14 @@ impl Worker {
         // The versions are read before the build, so a file that changes
         // during it is read again on the notice that change brings.
         let print = fingerprint(&self.dir, &self.preset);
-        if skip_equal && self.print.as_ref() == Some(&print) {
+        if skip_equal
+            && let Some(last) = &self.print
+            && last.scanned == print
+            && last.extra.iter().all(|(name, hash)| {
+                read_bytes_capped_hashed(&self.dir.join(name), MAX_SOURCE_BYTES)
+                    .is_ok_and(|read| read.map_or(FileHash::Missing, |(_, h)| h) == *hash)
+            })
+        {
             return;
         }
         let built = cfgload::build_cached(&self.dir, None, &self.preset, &mut self.fonts);
@@ -282,7 +293,12 @@ impl Worker {
             self.preset = cfg.preset.clone();
         }
         keep_clean(&self.dir, &built, &|f| print_hash(&print, f.name()));
-        self.print = Some(print);
+        // An unreadable sheet can omit dependencies. Retry on the next notice.
+        self.print = built.sheet.as_ref().map(|_| {
+            let extra =
+                built.user_files.iter().filter(|(name, _)| print_hash(&print, name).is_none()).cloned().collect();
+            Snapshot { scanned: print, extra }
+        });
         self.send_ui(UiMsg::Config(ConfigUpdate { kind, hashes: built.hashes, built, notified_wall_ms: notified }));
     }
 
@@ -884,6 +900,42 @@ mod tests {
         std::fs::write(dir.path().join("style.css"), "").unwrap();
         let print = fingerprint(dir.path(), "zz");
         assert_eq!(print.iter().filter(|(n, _)| n == "style.css" || n == "presets/zz.toml").count(), 2);
+    }
+
+    #[test]
+    fn an_import_beyond_the_folder_scan_reloads_once_per_change() {
+        let mut r = rig(&[("bar.toml", BAR_A), ("style.css", "@import \"z.css\";\n"), ("z.css", CSS_A)]);
+        let d = r.dir.path();
+        for i in 0..40 {
+            std::fs::write(d.join(format!("a{i:02}.css")), "").unwrap();
+        }
+        r.worker.changed(&[d.join("style.css")], 0);
+        assert_eq!(config_updates(&r), 1);
+        let import = [d.join("z.css")];
+        for text in [Some(CSS_B), None, Some(CSS_A)] {
+            match text {
+                Some(css) => std::fs::write(&import[0], css).unwrap(),
+                None => std::fs::remove_file(&import[0]).unwrap(),
+            }
+            r.worker.changed(&import, 0);
+            r.worker.changed(&import, 0);
+            assert_eq!(config_updates(&r), 1, "import changed to {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_import_that_becomes_unreadable_then_recovers_is_retried() {
+        let mut r = rig(&[("bar.toml", BAR_A), ("style.css", "@import \"z.css\";\n")]);
+        let d = r.dir.path();
+        r.worker.changed(&[d.join("style.css")], 0);
+        assert_eq!(config_updates(&r), 1);
+        let import = [d.join("z.css")];
+        std::fs::write(&import[0], vec![b' '; MAX_SOURCE_BYTES + 1]).unwrap();
+        r.worker.changed(&import, 0);
+        assert!(matches!(r.ui.try_recv(), Ok(UiMsg::Config(c)) if c.built.sheet.is_none()));
+        std::fs::remove_file(&import[0]).unwrap();
+        r.worker.changed(&import, 0);
+        assert!(matches!(r.ui.try_recv(), Ok(UiMsg::Config(c)) if c.built.sheet.is_some()));
     }
 
     #[test]
