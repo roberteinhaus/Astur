@@ -3,6 +3,7 @@
    style.css changes it, for example  :root { --accent: #e5a50a; }
    Segments are cut with clip-path; --d is the depth of a point.
    If the colours block made by rsb settings is at the end of your style.css, change the accent there. */
+/* Modified by Robert Einhaus in 2026 (fork of Page011/Astur). */
 
 @media (prefers-color-scheme: dark) {
 	:root {
@@ -689,7 +690,7 @@ popup.dashboard:open .panel-body {
 	transition: opacity 150ms ease-out 420ms;
 }
 
-/* The six quick tiles: three columns, pitch 110. */
+/* The quick tiles: up to three in a row, pitch 110, each row centred. */
 .tiles {
 	flex-grow: 1;
 	gap: 30px;

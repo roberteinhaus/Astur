@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 use rsb_core::config::*;
 use rsb_core::diag::Severity;
 
@@ -29,7 +30,7 @@ fn no_file_is_the_default_config() {
     assert_eq!((b.position, b.fullscreen), (Position::Top, FullscreenMode::Below));
     assert_eq!(items(&b.left), ["workspaces", "media"]);
     assert_eq!(items(&b.center), ["memory", "cpu", "dashboard", "clock", "date"]);
-    assert_eq!(items(&b.right), ["status", "battery", "tray", "record", "power"]);
+    assert_eq!(items(&b.right), ["status", "battery", "tray", "power"]);
 }
 
 #[test]

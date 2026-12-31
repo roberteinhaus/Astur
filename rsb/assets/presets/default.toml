@@ -1,3 +1,4 @@
+# Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 # default: chevron segments along the top edge, dark or light with Windows.
 # A bar 36 px tall with the segments hanging from its lower 26 px; the button
 # in the middle is centred on the bar. Keys you leave out of your own
@@ -14,10 +15,10 @@ fullscreen = "below"
 left = ["workspaces", "media"]
 center = ["memory", "cpu", "dashboard", "clock", "date"]
 center_on = "dashboard"
-right = ["status", "battery", "tray", "record", "power"]
+right = ["status", "battery", "tray", "power"]
 
 [widget.workspaces]
-hide_empty = true
+hide_empty = false
 style = "text"
 active_format = "-{label}-"
 

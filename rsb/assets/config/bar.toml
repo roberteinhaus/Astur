@@ -22,10 +22,12 @@ config_version = 1
 # left = ["workspaces", "media"]
 # center = ["memory", "cpu", "dashboard", "clock", "date"]
 # center_on = "dashboard"    # this widget sits in the middle of the bar
-# right = ["status", "battery", "tray", "record", "power"]    # power: the invisible anchor of the power menu
+# right = ["status", "battery", "tray", "power"]    # power: the invisible anchor of the power menu
 
 # Options for one widget. Built-ins: workspaces title clock date cpu memory
 # battery volume network media text status tray record dashboard power.
+# "record" is an extra: a button that starts a screen recording. Add it to a
+# zone to have it.
 # [widget.clock]
 # format = "HH:mm"
 #

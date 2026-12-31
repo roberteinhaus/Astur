@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `default_config()` is the bar of the `default` preset: it is what runs
 //! when there is no `bar.toml` and no preset file can be read.
 
@@ -22,7 +23,7 @@ fn the_built_in_bar_has_the_new_default_look() {
     assert_eq!((b.position, b.fullscreen), (Position::Top, FullscreenMode::Below));
     assert_eq!(names(&b.left), ["workspaces", "media"]);
     assert_eq!(names(&b.center), ["memory", "cpu", "dashboard", "clock", "date"]);
-    assert_eq!(names(&b.right), ["status", "battery", "tray", "record", "power"]);
+    assert_eq!(names(&b.right), ["status", "battery", "tray", "power"]);
     assert_eq!(b.center_on.as_deref(), Some("dashboard"));
 }
 

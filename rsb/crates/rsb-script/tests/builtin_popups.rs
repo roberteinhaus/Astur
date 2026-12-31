@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The panels of the default look: the dashboard and its pages, the launcher, the power menu and the
 //! calendar, player, mixer and Wi-Fi popups. Each is built by its widget, laid out and drawn by the real
 //! scene and renderer, and driven with simulated pointer and keys the way the window layer drives it.
@@ -1248,11 +1249,11 @@ fn every_page_and_popup_builds_in_every_state_without_a_plate_or_a_warning() {
 }
 
 #[test]
-fn the_dashboard_home_has_six_tiles_and_the_launcher_name_opens_the_apps_page_at_once() {
+fn the_dashboard_home_has_five_tiles_and_the_launcher_name_opens_the_apps_page_at_once() {
     let mut rig = Rig::new(World::Normal, true);
     rig.open("dashboard", false);
     rig.settle(1500);
-    assert_eq!(rig.rects("tile").len(), 6);
+    assert_eq!(rig.rects("tile").len(), 5);
     assert!(rig.rects("search").is_empty(), "the tiles are showing, not a page");
 
     // `rsb popup launcher` on a fresh panel: the apps page is in the first tree and its search has focus.
@@ -1501,7 +1502,7 @@ fn a_dashboard_page_goes_back_on_escape_and_the_tiles_close_on_escape() {
     assert_eq!(rig.rects("tile").len(), 0, "the Bluetooth page is showing");
     rig.key(Key::Escape);
     rig.settle(300);
-    assert_eq!(rig.rects("tile").len(), 6, "Escape goes back to the tiles");
+    assert_eq!(rig.rects("tile").len(), 5, "Escape goes back to the tiles");
     assert!(rig.is_open("dashboard"));
     rig.key(Key::Escape);
     assert!(!rig.is_open("dashboard"), "Escape on the tiles closes the panel");
@@ -1543,20 +1544,20 @@ fn the_dashboard_panel_and_its_home_follow_the_numeric_spec() {
     let radii = style.border_radius;
     assert!(format!("{radii:?}").matches("10").count() >= 2, "{radii:?}");
 
-    // Six tiles of 80 x 80 on a pitch of 110, the grid centred; icons 42 px.
+    // Five tiles of 80 x 80 on a pitch of 110, three over two, each row centred; icons 42 px.
     let t = tiles_of(&mut rig);
-    assert_eq!(t.len(), 6);
+    assert_eq!(t.len(), 5);
     for (i, r) in t.iter().enumerate() {
         let (col, row) = ((i % 3) as f32, (i / 3) as f32);
         assert_rect(
             &format!("tile {i}"),
             *r,
-            (Some(100.0 + 110.0 * col), Some(155.0 + 110.0 * row), Some(80.0), Some(80.0)),
+            (Some(100.0 + 55.0 * row + 110.0 * col), Some(155.0 + 110.0 * row), Some(80.0), Some(80.0)),
             2.0,
         );
     }
     let icons: Vec<_> = rig.nodes().into_iter().filter(|n| n.kind == ElementKind::Icon).collect();
-    assert_eq!(icons.len(), 6);
+    assert_eq!(icons.len(), 5);
     // The glyph's ink is 42 px on the reference; the box is larger because a glyph does not fill its box (the
     // video glyph is wider than tall, so the last row's first tile has a smaller box).
     assert!(
@@ -2449,14 +2450,13 @@ fn no_panel_draws_an_accent_stripe_on_one_edge_in_any_state() {
 fn every_panel_action_that_changes_something_is_refused_outside_a_gesture_and_runs_inside_one() {
     const REFUSAL: &str = "only works inside a click or key handler";
     // (surface, widget, class of the element, which one, the command it sends from a click)
-    let cases: [(&str, &str, &str, usize, &str); 13] = [
+    let cases: [(&str, &str, &str, usize, &str); 12] = [
         ("bluetooth", "dashboard", "icon-btn", 1, "rescan"),
         ("bluetooth", "dashboard", "icon-btn", 2, "connect"),
         ("bluetooth", "dashboard", "icon-btn", 3, "forget"),
         ("bluetooth", "dashboard", "icon-btn", 7, "disconnect"),
         ("audio", "dashboard", "lead", 0, "set_default"),
         ("apps", "dashboard", "row", 0, "launch"),
-        ("home", "dashboard", "tile", 4, "open_uri"),
         ("volume", "volume", "lead", 1, "set_default"),
         ("network", "network", "icon-btn", 1, "disconnect"),
         ("network", "network", "net", 1, "connect"),
@@ -2490,7 +2490,7 @@ fn every_panel_action_that_changes_something_is_refused_outside_a_gesture_and_ru
     // The same for the two things that need a gesture to open: the power menu from the dashboard's tile
     // and Windows' location settings from the Wi-Fi popup.
     let mut rig = open_surface("home", World::Normal, true).unwrap();
-    rig.click_element("dashboard", "tile", 5, 0);
+    rig.click_element("dashboard", "tile", 4, 0);
     rig.push_trees();
     assert!(!rig.is_open("power"), "the power menu opened without a gesture");
     assert!(rig.log_has("an overlay only opens from a click or a key"));
@@ -2628,7 +2628,7 @@ fn the_record_tile_opens_the_recorder_or_runs_the_command_bar_toml_names() {
     };
 
     let mut h = bench();
-    h.start_specs(vec![Harness::spec(1, "dashboard")]);
+    h.start_specs(vec![Harness::spec_with(1, "dashboard", &[("record", Value::Bool(true))])]);
     tile_click(&mut h);
     assert!(
         matches!(h.hub.lock().unwrap().last(), Some(HubRequest::Command { command, .. }) if command.kind() == "open_uri")
@@ -2821,7 +2821,7 @@ fn escape_from_a_page_leaves_its_tile_focused_and_a_page_opens_with_a_focused_co
         assert_eq!(rig.rects("tile").len(), 0, "page {tile}");
         rig.key(Key::Escape);
         rig.settle(300);
-        assert_eq!(rig.rects("tile").len(), 6, "back at the tiles");
+        assert_eq!(rig.rects("tile").len(), 5, "back at the tiles");
         rig.key(Key::Enter);
         rig.settle(300);
         assert_eq!(rig.rects("tile").len(), 0, "tile {tile} had the focus: Enter opened its page again");
@@ -2835,7 +2835,7 @@ fn escape_from_a_page_leaves_its_tile_focused_and_a_page_opens_with_a_focused_co
         rig.settle(300);
         rig.key(Key::Enter);
         rig.settle(300);
-        assert_eq!(rig.rects("tile").len(), 6, "page {tile}: the back button had the focus");
+        assert_eq!(rig.rects("tile").len(), 5, "page {tile}: the back button had the focus");
     }
     let mut rig = Rig::new(World::Normal, true);
     rig.open("dashboard", true);

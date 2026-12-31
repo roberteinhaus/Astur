@@ -1,3 +1,4 @@
+<!-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur). -->
 # RSB
 
 A status bar for Windows 10 and 11, written in Rust.
@@ -33,10 +34,10 @@ segments in three tones with an accent, in JetBrains Mono with SVG icons:
 - centre: memory, CPU, the dashboard button, the clock (hover for seconds) and
   the date (a click opens a calendar), with the button centred on the bar;
 - right: microphone and Bluetooth at a glance, battery, an empty tray segment
-  that keeps the group's shape, the screen recorder and the power button.
+  that keeps the group's shape and the power button.
 
 The dashboard button opens a panel that grows out of it: quick tiles (power
-mode, Bluetooth, audio output, apps, record, power menu) and a page for each,
+mode, Bluetooth, audio output, apps, power menu) and a page for each,
 with a searchable app launcher (`rsb popup launcher` opens it from a hotkey
 tool). The power button opens a full-screen menu (Power off, Restart, Sleep,
 Lock) that needs a deliberate click or Enter and never forces programs closed.
