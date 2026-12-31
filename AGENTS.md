@@ -31,6 +31,15 @@ no required config. Core hooks:
   another tiled window gets the focus or a command acts on the layout
   (`acts_on_layout`). **Float** (Alt+T): `Manager.float_spots` keeps where a
   window last floated, and it floats there again.
+- **Pin** (Alt+P, `Manager.pinned`): a floating, topmost window that moves (in
+  the model) into each workspace its monitor shows (`pins_follow`, called before
+  every hide/show). `PINNED` is for the exit paths, which take it off the top.
+- **Restart** (`state.conf`, `queue_manager_state`): a `window=` line per window
+  with its workspace, in layout order; `take_place` puts each back when it is
+  adopted in the first 30 s, if handle, process and class still match.
+- **Shortcut overview** (Alt+F1, `keys_window`): on its own thread while it is
+  up; the hooks dismiss it. Text from `config::shortcut_sheet`, which the
+  dialog's cheat sheet uses too.
 - **Up to 20 virtual workspaces** (`MAX_WORKSPACES`), shared or per-monitor.
   Shared: `Config::workspaces_on` says which monitor has which
   (`workspaces_2_monitors` / `workspaces_3_monitors`, else spread evenly), and

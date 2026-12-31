@@ -1848,24 +1848,11 @@ impl App {
         );
         c.per_monitor = mode == "per_monitor";
         if !c.per_monitor {
-            let how = "Monitors from left to right, separated by commas; main marks the main monitor, and workspaces you leave out go there. Example: ";
-            for (label, example, key, v) in [
-                (
-                    "Workspaces on two monitors",
-                    "main 1-8, 9-10",
-                    "workspaces_2_monitors",
-                    &mut c.workspaces_2_monitors,
-                ),
-                (
-                    "Workspaces on three monitors",
-                    "1-2, main 3-8, 9-10",
-                    "workspaces_3_monitors",
-                    &mut c.workspaces_3_monitors,
-                ),
-            ] {
-                let desc = format!("{how}{example}. Empty spreads them evenly.");
-                text(ui, f, (label, desc.as_str(), key), v, "");
-            }
+            let how = "Click a workspace's number where you want it. Its windows go along when you plug the monitors in or out. The reset arrow spreads them evenly.";
+            let two = ("With two monitors", how, "workspaces_2_monitors");
+            monitor_row(ui, f, two, c, 2);
+            let three = ("With three monitors", how, "workspaces_3_monitors");
+            monitor_row(ui, f, three, c, 3);
         }
         toggle(
             ui,
@@ -7157,7 +7144,328 @@ type GalleryKey = (bool, u32, bool);
 
 /// What the section shows that does not change while it is open: the
 /// presets with their pictures, and the built-in widgets (name, title).
-type Gallery = (Vec<Preset>, Vec<(String, String)>);
+type Gallery = (Vec<Preset>, Vec<RsbWidget>);
+
+/// A widget of `rsb settings widgets`.
+#[derive(Clone)]
+struct RsbWidget {
+    name: String,
+    title: String,
+    /// What it shows, in a sentence.
+    summary: String,
+    builtin: bool,
+    /// It can go on the bar as it is: it shows something, with no option set.
+    ready: bool,
+}
+
+/// A widget of RSB's zones: the `i`-th of zone `z`, or the `i`-th of the list
+/// of those not on the bar. The drag-and-drop payload, and the selection.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum RsbSrc {
+    Zone(usize, usize),
+    Off(usize),
+}
+
+const RSB_ZONES: [&str; 3] = ["left", "center", "right"];
+
+/// Widget `name` goes from `from` to `to` (None: off the bar), as `Moved` says.
+/// Which zones changed, the one it left first.
+fn rsb_move(
+    zones: &mut [Vec<String>; 3],
+    name: &str,
+    from: RsbSrc,
+    to: Option<(usize, usize)>,
+) -> Vec<usize> {
+    let mut changed = Vec::new();
+    let mut to = to;
+    if let RsbSrc::Zone(z, i) = from {
+        if i >= zones[z].len() {
+            return changed;
+        }
+        zones[z].remove(i);
+        changed.push(z);
+        // Its own old place counted among the chips before the pointer.
+        if let Some((tz, at)) = &mut to {
+            if *tz == z && *at > i {
+                *at -= 1;
+            }
+        }
+    }
+    if let Some((z, at)) = to {
+        let at = at.min(zones[z].len());
+        zones[z].insert(at, name.to_string());
+        if !changed.contains(&z) {
+            changed.push(z);
+        }
+    }
+    changed
+}
+
+/// What the page calls the widget written as `name` (`clock#utc`).
+fn rsb_title(widgets: &[RsbWidget], name: &str) -> String {
+    let (base, instance) = name
+        .split_once('#')
+        .map_or((name, None), |(b, i)| (b, Some(i)));
+    let title = (widgets.iter().find(|w| w.name == base)).map_or(base, |w| w.title.as_str());
+    instance.map_or(title.to_string(), |i| format!("{title} ({i})"))
+}
+
+/// The zones of bar `name` as RSB has them (`bar`: its part of the `get`
+/// reply), or as a change not sent yet leaves them. Adds what the person
+/// changed to `changes`.
+fn rsb_zones(
+    ui: &mut Ui,
+    f: &mut Find,
+    (name, bar): (&str, &serde_json::Value),
+    widgets: &[RsbWidget],
+    pending: &dyn Fn(&str) -> Option<String>,
+    changes: &mut Vec<(String, Option<String>)>,
+) {
+    let key = |z: usize| format!("bar.{name}.{}", RSB_ZONES[z]);
+    let mut zones: [Vec<String>; 3] = std::array::from_fn(|z| {
+        let queued = pending(&key(z)).and_then(|v| serde_json::from_str(&v).ok());
+        queued.unwrap_or_else(|| {
+            let list = bar[RSB_ZONES[z]]["value"].as_array().into_iter().flatten();
+            list.filter_map(|w| w.as_str().map(String::from)).collect()
+        })
+    });
+    let user = |z: usize| bar[RSB_ZONES[z]]["source"] == "user";
+    let id = egui::Id::new("rsb-zones");
+    let sel: Option<RsbSrc> = ui.data(|d| d.get_temp(id)).flatten();
+    let off: Vec<&RsbWidget> = (widgets.iter())
+        .filter(|w| w.ready && !zones.iter().flatten().any(|n| *n == w.name))
+        .collect();
+    let named = |src: RsbSrc| match src {
+        RsbSrc::Zone(z, i) => zones[z].get(i).cloned(),
+        RsbSrc::Off(i) => off.get(i).map(|w| w.name.clone()),
+    };
+    let chip = |src: RsbSrc, name: &str| Chip {
+        src,
+        label: rsb_title(widgets, name),
+        tip: format!(
+            "{} Drag to move it; click for buttons.",
+            (widgets
+                .iter()
+                .find(|w| Some(w.name.as_str()) == name.split('#').next()))
+            .map_or("", |w| w.summary.as_str())
+        ),
+        selected: sel == Some(src),
+        hidden: false,
+    };
+    let (mut now, mut moved) = (sel, None);
+    let meta = (
+        "Widgets",
+        "What the bar shows, left to right in each zone. Drag a widget where you want it, or click it.",
+        "",
+    );
+    let reset = row_core(ui, f, meta, (0..3).any(user), true, |ui| {
+        let on = std::array::from_fn(|z| {
+            let list = zones[z].iter().enumerate();
+            list.map(|(i, n)| chip(RsbSrc::Zone(z, i), n)).collect()
+        });
+        let rest: Vec<_> = (off.iter().enumerate())
+            .map(|(i, w)| chip(RsbSrc::Off(i), &w.name))
+            .collect();
+        let (click, m) = zones_ui(ui, &on, &rest);
+        moved = m;
+        if let Some(src) = click {
+            now = (sel != Some(src)).then_some(src);
+        }
+        // The same without dragging.
+        let Some((src, picked)) = now.and_then(|s| Some((s, named(s)?))) else {
+            now = None;
+            return;
+        };
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(rsb_title(widgets, &picked)).family(semibold()));
+            if let RsbSrc::Zone(z, i) = src {
+                let last = zones[z].len() - 1;
+                for (text, can, at) in [
+                    ("\u{2190}", i > 0, i.saturating_sub(1)),
+                    ("\u{2192}", i < last, i + 2),
+                ] {
+                    if ui.add_enabled(can, egui::Button::new(text)).clicked() {
+                        moved = Some((src, Some((z, at))));
+                    }
+                }
+            }
+            for (z, zone) in ZONES.iter().enumerate() {
+                let here = matches!(src, RsbSrc::Zone(at, _) if at == z);
+                if !here && ui.button(format!("To {}", zone.to_lowercase())).clicked() {
+                    moved = Some((src, Some((z, usize::MAX))));
+                }
+            }
+            if matches!(src, RsbSrc::Zone(..)) && ui.button("Take off the bar").clicked() {
+                moved = Some((src, None));
+            }
+        });
+    });
+    if let Some((src, to)) = moved {
+        if let Some(name) = named(src) {
+            for z in rsb_move(&mut zones, &name, src, to) {
+                let list = serde_json::to_string(&zones[z]).unwrap_or_default();
+                changes.push((key(z), Some(list)));
+            }
+            now = None;
+        }
+    } else if reset {
+        changes.extend((0..3).filter(|z| user(*z)).map(|z| (key(z), None)));
+        now = None;
+    }
+    if now != sel {
+        ui.data_mut(|d| d.insert_temp(id, now));
+    }
+}
+
+/// Which workspaces (from 0) `monitors` screens have, the main one first and
+/// the others from left to right, as Astur reads the config.
+fn monitor_shares(c: &Config, monitors: usize) -> Vec<Vec<usize>> {
+    let mut shares = c.workspaces_on(monitors, 0);
+    // A screen with none of the workspaces gets a spare one, past the last.
+    for s in &mut shares {
+        s.retain(|&w| w < c.workspaces);
+    }
+    shares
+}
+
+/// Written as `workspaces_2_monitors` / `workspaces_3_monitors` take it: the
+/// main monitor marked, so it keeps its share wherever it stands.
+fn monitor_spec(shares: &[Vec<usize>]) -> String {
+    let numbers = |list: &[usize]| {
+        let mut parts: Vec<(usize, usize)> = Vec::new();
+        for n in list.iter().map(|w| w + 1) {
+            match parts.last_mut() {
+                Some((_, end)) if *end + 1 == n => *end = n,
+                _ => parts.push((n, n)),
+            }
+        }
+        let one = |&(a, b): &(usize, usize)| match a == b {
+            true => a.to_string(),
+            false => format!("{a}-{b}"),
+        };
+        parts.iter().map(one).collect::<Vec<_>>().join(" ")
+    };
+    let main = format!("main {}", numbers(&shares[0]))
+        .trim_end()
+        .to_string();
+    let mut entries: Vec<String> = shares[1..].iter().map(|s| numbers(s)).collect();
+    entries.insert(entries.len() / 2, main);
+    entries.join(", ")
+}
+
+/// Who has which workspace with this many monitors: a line of numbers for each
+/// one, a click brings a workspace there.
+fn monitor_row(ui: &mut Ui, f: &mut Find, meta: Meta, c: &mut Config, monitors: usize) {
+    let mut shares = monitor_shares(c, monitors);
+    let now = if monitors == 2 {
+        &c.workspaces_2_monitors
+    } else {
+        &c.workspaces_3_monitors
+    };
+    let (set, by_place) = (!now.is_empty(), !now.is_empty() && !now.contains("main"));
+    let names: &[&str] = match monitors {
+        2 => &["Main monitor", "The other one"],
+        _ => &[
+            "Main monitor",
+            "Left one of the others",
+            "Right one of the others",
+        ],
+    };
+    let mut clicked = None;
+    let reset = row_core(ui, f, meta, set, true, |ui| {
+        egui::Grid::new(meta.2)
+            .num_columns(2)
+            .spacing([18.0, 6.0])
+            .show(ui, |ui| {
+                for (m, name) in names.iter().enumerate() {
+                    ui.label(*name);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for w in 0..c.workspaces {
+                            let text = RichText::new((w + 1).to_string());
+                            let here = shares[m].contains(&w);
+                            let button = egui::Button::new(text)
+                                .selected(here)
+                                .min_size(egui::vec2(30.0, 26.0));
+                            if ui.add(button).clicked() && !here {
+                                clicked = Some((m, w));
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        if by_place {
+            note(ui, "astur.conf gives these to the monitors from left to right, without naming the main one. A click here writes it by main monitor.");
+        }
+    });
+    if let Some((m, w)) = clicked {
+        for s in &mut shares {
+            s.retain(|&x| x != w);
+        }
+        shares[m].push(w);
+        shares[m].sort_unstable();
+    }
+    if reset || clicked.is_some() {
+        let new = if reset {
+            String::new()
+        } else {
+            monitor_spec(&shares)
+        };
+        if monitors == 2 {
+            c.workspaces_2_monitors = new;
+        } else {
+            c.workspaces_3_monitors = new;
+        }
+    }
+}
+
+/// The rows of the workspaces widget (`options`: that part of the `get` reply).
+fn rsb_workspaces(
+    ui: &mut Ui,
+    f: &mut Find,
+    options: &serde_json::Value,
+    pending: &dyn Fn(&str) -> Option<String>,
+    changes: &mut Vec<(String, Option<String>)>,
+) {
+    let key = "widget.workspaces.icons";
+    if let Some(rsb) = options["icons"]["value"].as_i64() {
+        let mut n = pending(key).and_then(|v| v.parse().ok()).unwrap_or(rsb);
+        let was = n;
+        let meta = (
+            "Program icons per workspace",
+            "Each workspace shows the icons of its programs, up to this many. 0: none.",
+            "",
+        );
+        let user = options["icons"]["source"] == "user";
+        if row_core(ui, f, meta, user, false, |ui| {
+            ui.add(slider(&mut n, 0..=10));
+        }) {
+            changes.push((key.into(), None));
+        } else if n != was {
+            changes.push((key.into(), Some(n.to_string())));
+        }
+    }
+    let key = "widget.workspaces.hide_empty";
+    if let Some(rsb) = options["hide_empty"]["value"].as_bool() {
+        let mut on = pending(key).map_or(rsb, |v| v == "true");
+        let was = on;
+        let meta = (
+            "Hide empty workspaces",
+            "Only workspaces with windows show, and the one you are on.",
+            "",
+        );
+        let user = options["hide_empty"]["source"] == "user";
+        if row_core(ui, f, meta, user, false, |ui| {
+            toggle_switch(ui, &mut on);
+        }) {
+            changes.push((key.into(), None));
+        } else if on != was {
+            changes.push((key.into(), Some(on.to_string())));
+        }
+    }
+}
 
 /// A preset of `rsb settings presets`: name, title, description, picture,
 /// whether it is in RSB's folder (`presets\<name>.toml`), and, for a shared
@@ -7261,6 +7569,11 @@ fn rsb_section(ui: &mut Ui, f: &mut Find) -> Option<String> {
                     } else if h != was {
                         changes.push((key, Some(h.to_string())));
                     }
+                    if let Some((_, Ok((_, widgets)))) = &s.gallery {
+                        rsb_zones(ui, f, (name, bar), widgets, &pending, &mut changes);
+                    }
+                    let options = &v["options"]["workspaces"];
+                    rsb_workspaces(ui, f, options, &pending, &mut changes);
                 }
             }
             // The scheme the bar shows now. One accent is set for both: RSB
@@ -7302,9 +7615,9 @@ fn rsb_section(ui: &mut Ui, f: &mut Find) -> Option<String> {
                         .selected_text("Choose a widget")
                         .width(ui.available_width().min(300.0))
                         .show_ui(ui, |ui| {
-                            for (name, title) in widgets {
-                                if ui.selectable_label(false, title).clicked() {
-                                    rsb_eject(ui.ctx(), name, dir);
+                            for w in widgets.iter().filter(|w| w.builtin) {
+                                if ui.selectable_label(false, &w.title).clicked() {
+                                    rsb_eject(ui.ctx(), &w.name, dir);
                                 }
                             }
                         });
@@ -7547,11 +7860,16 @@ fn rsb_gallery(
     }
     // No list (an old rsb.exe, say) only leaves "Customise a widget" empty.
     let widgets = run(&["widgets".into()]).unwrap_or_default();
-    let builtin = (widgets["widgets"].as_array().into_iter().flatten())
-        .filter(|w| w["source"] == "builtin")
-        .map(|w| (text(w, "name"), text(w, "title")))
+    let widgets = (widgets["widgets"].as_array().into_iter().flatten())
+        .map(|w| RsbWidget {
+            name: text(w, "name"),
+            title: text(w, "title"),
+            summary: text(w, "summary"),
+            builtin: w["source"] == "builtin",
+            ready: w["visible"] == true && w["needs_options"] == false,
+        })
         .collect();
-    Ok((presets, builtin))
+    Ok((presets, widgets))
 }
 
 /// A picture RSB drew, as a texture named `name`.
@@ -7938,9 +8256,8 @@ fn rsb_answer(reply: serde_json::Value) -> Result<serde_json::Value, String> {
 /// What a change said that a person should see: a refusal, or the notices
 /// RSB's docs/settings.md lists for a page (others belong in a log).
 fn rsb_said(reply: &Result<serde_json::Value, String>) -> Option<String> {
-    const SHOWN: [&str; 11] = [
+    const SHOWN: [&str; 10] = [
         "hand_edit_kept",
-        "now_yours",
         "unpinned",
         "popup_unreachable",
         "shadowed",
@@ -8826,10 +9143,37 @@ fn move_widget(c: &mut Config, from: Src, to: Option<(usize, usize)>) -> Option<
     Some(Src::Zone(z, at))
 }
 
-/// A widget chip: dragged to move it, clicked to open its settings.
-/// `hidden`: listed in navbar.conf but switched off, so it draws nothing.
-fn chip(ui: &mut Ui, src: Src, w: &str, selected: bool, hidden: bool) -> egui::Response {
+/// A chip of a zone editor: what it stands for, and how it looks.
+struct Chip<P> {
+    src: P,
+    label: String,
+    tip: String,
+    selected: bool,
+    /// Drawn faded: on the bar's list, but it shows nothing.
+    hidden: bool,
+}
+
+/// Astur's own bar's chip for widget `w`. `hidden`: listed in navbar.conf but
+/// switched off, so it draws nothing.
+fn own_chip(src: Src, w: &str, selected: bool, hidden: bool) -> Chip<Src> {
     let (label, desc) = widget_info(w);
+    let tip = if hidden {
+        "Listed in navbar.conf but switched off, so it isn't drawn. Drag it into a zone to show it."
+    } else {
+        desc
+    };
+    Chip {
+        src,
+        label: label.into(),
+        tip: format!("{tip} Drag to move it; click for its settings."),
+        selected,
+        hidden,
+    }
+}
+
+/// A widget chip: dragged to move it, clicked to pick it.
+fn chip<P: Copy + Send + Sync + 'static>(ui: &mut Ui, c: &Chip<P>) -> egui::Response {
+    let (selected, hidden) = (c.selected, c.hidden);
     let (edge, hover, fill, text) = {
         let v = ui.visuals();
         let text = if hidden { sub(ui) } else { v.text_color() };
@@ -8847,10 +9191,10 @@ fn chip(ui: &mut Ui, src: Src, w: &str, selected: bool, hidden: bool) -> egui::R
     };
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_string(), FontId::proportional(13.0), text);
+        .layout_no_wrap(c.label.clone(), FontId::proportional(13.0), text);
     let size = galley.size() + egui::vec2(20.0, 10.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    resp.dnd_set_drag_payload(src);
+    resp.dnd_set_drag_payload(c.src);
     let fill = match (hidden, resp.hovered()) {
         (true, _) => Color32::TRANSPARENT,
         (false, true) => hover,
@@ -8874,18 +9218,21 @@ fn chip(ui: &mut Ui, src: Src, w: &str, selected: bool, hidden: bool) -> egui::R
     } else {
         paint(ui.painter(), rect);
     }
-    let tip = if hidden {
-        "Listed in navbar.conf but switched off, so it isn't drawn. Drag it into a zone to show it."
-    } else {
-        desc
-    };
-    resp.on_hover_text(format!("{tip} Drag to move it; click for its settings."))
+    resp.on_hover_text(&c.tip)
 }
 
+/// A chip dropped somewhere: into a zone, before that many of its chips, or
+/// (None) off the bar.
+type Moved<P> = (P, Option<(usize, usize)>);
+
 /// The three zones side by side, as drop targets holding their widgets'
-/// chips, then the widgets not on the bar. Returns true when they changed.
-fn zone_editor(ui: &mut Ui, c: &mut Config, sel: &mut Option<Src>) -> bool {
-    let mut moved: Option<(Src, Option<(usize, usize)>)> = None;
+/// chips, then the widgets not on the bar: the chip clicked, and the one moved.
+fn zones_ui<P: Copy + Send + Sync + 'static>(
+    ui: &mut Ui,
+    zones: &[Vec<Chip<P>>; 3],
+    off: &[Chip<P>],
+) -> (Option<P>, Option<Moved<P>>) {
+    let mut moved: Option<Moved<P>> = None;
     let mut click = None;
     let pointer = ui.ctx().pointer_interact_pos();
     let (field, edge, drop_edge) = {
@@ -8910,26 +9257,24 @@ fn zone_editor(ui: &mut Ui, c: &mut Config, sel: &mut Option<Src>) -> bool {
                     ui.set_width(ui.available_width());
                     ui.set_min_height(RESET_SLOT + 6.0);
                     ui.horizontal_wrapped(|ui| {
-                        let chips = shown(c, z);
-                        for (i, w) in chips.iter().enumerate() {
-                            let src = Src::Zone(z, i);
-                            let r = chip(ui, src, w, *sel == Some(src), false);
+                        for c in &zones[z] {
+                            let r = chip(ui, c);
                             if r.clicked() {
-                                click = Some(src);
+                                click = Some(c.src);
                             }
                             rects.push(r.rect);
                         }
-                        if chips.is_empty() {
+                        if zones[z].is_empty() {
                             ui.label(RichText::new("Empty").small().color(sub(ui)));
                         }
                     });
                 })
                 .response;
-            if resp.dnd_hover_payload::<Src>().is_some() {
+            if resp.dnd_hover_payload::<P>().is_some() {
                 ui.painter()
                     .rect_stroke(resp.rect, 6.0, drop_edge, egui::StrokeKind::Inside);
             }
-            if let (Some(src), Some(p)) = (resp.dnd_release_payload::<Src>(), pointer) {
+            if let (Some(src), Some(p)) = (resp.dnd_release_payload::<P>(), pointer) {
                 // Before every chip that starts left of the pointer on its
                 // line, or sits on a line above it.
                 let at = rects
@@ -8946,28 +9291,41 @@ fn zone_editor(ui: &mut Ui, c: &mut Config, sel: &mut Option<Src>) -> bool {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
-                for (w, hidden) in palette_chips(c) {
-                    let src = Src::Palette(w);
-                    if chip(ui, src, w, *sel == Some(src), hidden).clicked() {
-                        click = Some(src);
+                for c in off {
+                    if chip(ui, c).clicked() {
+                        click = Some(c.src);
                     }
                 }
             });
         })
         .response;
-    if resp.dnd_hover_payload::<Src>().is_some() {
+    if resp.dnd_hover_payload::<P>().is_some() {
         ui.painter()
             .rect_stroke(resp.rect, 6.0, drop_edge, egui::StrokeKind::Inside);
     }
-    if let Some(src) = resp.dnd_release_payload::<Src>() {
-        if matches!(*src, Src::Zone(..)) {
-            moved = Some((*src, None));
-        }
+    if let Some(src) = resp.dnd_release_payload::<P>() {
+        moved = Some((*src, None));
     }
+    (click, moved)
+}
+
+/// The zones of Astur's own bar. Returns true when they changed.
+fn zone_editor(ui: &mut Ui, c: &mut Config, sel: &mut Option<Src>) -> bool {
+    let zones = std::array::from_fn(|z| {
+        let on = |(i, w): (usize, &String)| {
+            let src = Src::Zone(z, i);
+            own_chip(src, w, *sel == Some(src), false)
+        };
+        shown(c, z).iter().enumerate().map(on).collect()
+    });
+    let off: Vec<_> = (palette_chips(c).into_iter())
+        .map(|(w, hidden)| own_chip(Src::Palette(w), w, *sel == Some(Src::Palette(w)), hidden))
+        .collect();
+    let (click, moved) = zones_ui(ui, &zones, &off);
     if let Some(src) = click {
         *sel = (*sel != Some(src)).then_some(src);
     }
-    match moved {
+    match moved.filter(|m| m.1.is_some() || matches!(m.0, Src::Zone(..))) {
         Some((from, to)) => {
             *sel = move_widget(c, from, to);
             true
@@ -13371,7 +13729,12 @@ key_close_window = F4
                 s.running = true; // nothing is read over these
                 s.get = Some(Ok(serde_json::json!({"config_dir": "C:\\rsb",
                     "preset": {"value": "page011-studio"},
-                    "bars": [{"name": "main", "position": {"value": "top"}, "height": {"value": 36}}],
+                    "bars": [{"name": "main", "position": {"value": "top"}, "height": {"value": 36},
+                        "left": {"value": ["workspaces", "media"], "source": "preset"},
+                        "center": {"value": ["clock", "dashboard", "date"], "source": "preset"},
+                        "right": {"value": ["cpu", "memory", "clock#utc", "power"], "source": "user"}}],
+                    "options": {"workspaces": {"icons": {"value": 4, "source": "preset"},
+                        "hide_empty": {"value": false, "source": "default"}}},
                     "colors": {"accent": {"dark": {"value": "#5b9df5"}, "light": {"value": "#1f6fd6"}}}})));
                 let mut look = preset("page011-studio", true, true);
                 look.1 = "Studio".into();
@@ -13388,7 +13751,7 @@ key_close_window = F4
                 } else {
                     vec![look, other]
                 };
-                s.gallery = Some(((false, 100, bar.is_some()), Ok((presets, Vec::new()))));
+                s.gallery = Some(((false, 100, bar.is_some()), Ok((presets, rsb_list()))));
             }
             let win = name.starts_with("Win-");
             let key = if win { MainKey::Win } else { MainKey::LAlt };
@@ -13624,6 +13987,101 @@ key_close_window = F4
     /// The zones as the WM draws them (listed AND switched on).
     fn drawn(c: &Config) -> Vec<Vec<String>> {
         (0..3).map(|z| shown(c, z)).collect()
+    }
+
+    /// Some of RSB's widgets, as its list names them.
+    fn rsb_list() -> Vec<RsbWidget> {
+        let one = |(name, title, ready): &(&str, &str, bool)| RsbWidget {
+            name: name.to_string(),
+            title: title.to_string(),
+            summary: format!("Shows {name}."),
+            builtin: !name.contains('/'),
+            ready: *ready,
+        };
+        [
+            ("battery", "Battery", true),
+            ("clock", "Clock", true),
+            ("cpu", "Processor", true),
+            ("dashboard", "Dashboard", true),
+            ("date", "Date", true),
+            ("media", "Media", true),
+            ("memory", "Memory", true),
+            ("my/weather", "Weather", true),
+            ("network", "Network", true),
+            ("power", "Power menu", false),
+            ("text", "Text", false),
+            ("volume", "Volume", true),
+            ("workspaces", "Workspaces", true),
+        ]
+        .iter()
+        .map(one)
+        .collect()
+    }
+
+    #[test]
+    fn rsb_widgets_move_between_zones_and_off_the_bar() {
+        let list = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let start = || [list("a b"), list("c"), list("")];
+        let go = |name: &str, from, to| {
+            let mut z = start();
+            let changed = rsb_move(&mut z, name, from, to);
+            (z.map(|l| l.join(" ")), changed)
+        };
+        let z = |a: &str, b: &str, c: &str| [a, b, c].map(String::from);
+        use RsbSrc::{Off, Zone};
+        assert_eq!(
+            go("a", Zone(0, 0), Some((0, 2))),
+            (z("b a", "c", ""), vec![0])
+        );
+        assert_eq!(
+            go("b", Zone(0, 1), Some((0, 0))),
+            (z("b a", "c", ""), vec![0])
+        );
+        assert_eq!(
+            go("a", Zone(0, 0), Some((0, 1))).0,
+            z("a b", "c", ""),
+            "dropped where it was"
+        );
+        // Out of its zone first: should the second write fail, it is not there twice.
+        assert_eq!(
+            go("a", Zone(0, 0), Some((1, 0))),
+            (z("b", "a c", ""), vec![0, 1])
+        );
+        assert_eq!(go("b", Zone(0, 1), None), (z("a", "c", ""), vec![0]));
+        assert_eq!(
+            go("x", Off(3), Some((2, usize::MAX))),
+            (z("a b", "c", "x"), vec![2])
+        );
+        assert_eq!(go("gone", Zone(2, 4), None), (z("a b", "c", ""), vec![]));
+        assert_eq!(rsb_title(&rsb_list(), "clock#utc"), "Clock (utc)");
+        assert_eq!(rsb_title(&rsb_list(), "my/other"), "my/other");
+    }
+
+    #[test]
+    fn workspaces_are_given_to_monitors_and_read_back_the_same() {
+        let mut c = Config::defaults();
+        c.workspaces = 10;
+        c.workspaces_3_monitors = "1-2, main 3-8, 9-10".into();
+        let shares = monitor_shares(&c, 3);
+        assert_eq!(shares, [(2..8).collect::<Vec<_>>(), vec![0, 1], vec![8, 9]]);
+        assert_eq!(monitor_spec(&shares), c.workspaces_3_monitors);
+        // Spread evenly, the main one first, until something is picked.
+        assert_eq!(monitor_shares(&c, 2)[0], [0, 2, 4, 6, 8]);
+        for (n, shares) in [
+            (2, vec![vec![0, 2, 4, 9], vec![1, 3, 5, 6, 7, 8]]),
+            (2, vec![(0..10).collect(), vec![]]),
+            (3, vec![vec![], vec![0, 1, 2, 3, 4], vec![5, 6, 7, 8, 9]]),
+            (3, vec![(0..10).collect(), vec![], vec![]]),
+        ] {
+            let spec = monitor_spec(&shares);
+            let slot = if n == 2 {
+                &mut c.workspaces_2_monitors
+            } else {
+                &mut c.workspaces_3_monitors
+            };
+            *slot = spec.clone();
+            assert_eq!(monitor_shares(&c, n), shares, "{spec}");
+        }
     }
 
     #[test]
