@@ -22899,16 +22899,20 @@ fn fuzzy_score(query: &str, cand: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);
     }
-    let cb = cand.as_bytes();
     let mut qi = query.chars();
     let mut want = qi.next();
     let mut score = 0i32;
     let mut run = 0i32;
     let mut matched_first = false;
-    for (i, &c) in cb.iter().enumerate() {
+    let mut is_boundary = true;
+    for (i, c) in cand.chars().enumerate() {
         let Some(w) = want else { break };
-        let is_boundary = i == 0 || cb[i - 1] == b' ' || cb[i - 1] == b'-' || cb[i - 1] == b'_';
-        if (c as char).eq_ignore_ascii_case(&w) {
+        let matches = if c.is_ascii() && w.is_ascii() {
+            c.eq_ignore_ascii_case(&w)
+        } else {
+            c.to_lowercase().eq(w.to_lowercase())
+        };
+        if matches {
             if i == 0 {
                 matched_first = true;
             }
@@ -22922,11 +22926,12 @@ fn fuzzy_score(query: &str, cand: &str) -> Option<i32> {
         } else {
             run = 0;
         }
+        is_boundary = matches!(c, ' ' | '-' | '_');
     }
     if want.is_some() {
         return None; // ran out of candidate before matching all query chars
     }
-    score -= cand.len() as i32 / 8; // shorter targets slightly better
+    score -= cand.chars().count() as i32 / 8; // shorter targets slightly better
     if matched_first {
         score += 10;
     }
@@ -22969,32 +22974,28 @@ fn launcher_refilter(st: &mut LauncherState) {
     let mut filtered: Vec<Hit> = Vec::new();
 
     if let Some(q) = clip_q {
-        let q = q.to_ascii_lowercase();
         let mut scored: Vec<(i32, usize)> = st
             .clipboard
             .iter()
             .enumerate()
             .filter_map(|(i, text)| {
-                fuzzy_score(&q, &text.replace(['\r', '\n'], " ").to_ascii_lowercase())
-                    .map(|score| (score, i))
+                fuzzy_score(q, &text.replace(['\r', '\n'], " ")).map(|score| (score, i))
             })
             .collect();
         scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         filtered.extend(scored.into_iter().map(|(_, i)| Hit::Clipboard(i)));
         st.calc = None;
     } else if let Some(q) = emoji_q {
-        let q = q.to_ascii_lowercase();
         let mut scored: Vec<(i32, usize)> = st
             .emoji
             .iter()
             .enumerate()
-            .filter_map(|(i, item)| fuzzy_score(&q, &item.name_lc).map(|score| (score, i)))
+            .filter_map(|(i, item)| fuzzy_score(q, &item.name_lc).map(|score| (score, i)))
             .collect();
         scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         filtered.extend(scored.into_iter().map(|(_, i)| Hit::Emoji(i)));
         st.calc = None;
     } else {
-        let q = query.to_ascii_lowercase();
         st.calc = cfg
             .launcher_source_calc
             .then(|| calc_eval(query))
@@ -23008,7 +23009,7 @@ fn launcher_refilter(st: &mut LauncherState) {
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
-                fuzzy_score(&q, &entry.name_lc).map(|score| {
+                fuzzy_score(query, &entry.name_lc).map(|score| {
                     let boost = if cfg.launcher_mru {
                         launcher_mru_score(&entry.path)
                     } else {
@@ -23027,7 +23028,7 @@ fn launcher_refilter(st: &mut LauncherState) {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, win)| {
-                    fuzzy_score(&q, &win.title_lc).map(|score| {
+                    fuzzy_score(query, &win.title_lc).map(|score| {
                         let boost = if cfg.launcher_mru {
                             launcher_mru_score(&win.exe)
                         } else {
@@ -29262,6 +29263,18 @@ mod tests {
     }
 
     // ---- launcher file search (batch 9, LAUNCH-10 / LAUNCH-11) ------------------
+
+    #[test]
+    fn launcher_matches_and_scores_characters_not_utf8_bytes() {
+        assert!(fuzzy_score("Büro", "Büro").is_some());
+        assert_eq!(
+            fuzzy_score("BÜ", "Mein Büro"),
+            fuzzy_score("bu", "Mein Buro")
+        );
+        assert_eq!(fuzzy_score("東京", "東京都"), fuzzy_score("ab", "abc"));
+        assert_eq!(fuzzy_score("Ã", "ü"), None);
+        assert!(fuzzy_score("ed", "my-editor") > fuzzy_score("ed", "myxeditor"));
+    }
 
     #[test]
     fn provisional_rows_are_the_names_every_term_still_prefixes() {
