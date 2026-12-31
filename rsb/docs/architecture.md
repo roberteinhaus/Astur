@@ -110,7 +110,8 @@ Rules every thread follows:
    brief flash when started from Explorer); from cmd.exe it stays.
 2. The single-instance mutex (`Local\RSB.Bar`). A second `rsb` says "rsb is
    already running" and exits 0.
-3. The log folder and the panic hook.
+3. The panic hook, then the log folder. If the log cannot be opened, the
+   hook still removes appbars on a panic and reports it to standard error.
 4. The config folder: created and filled on the first run; the type file
    `types\rsb.d.luau` is rewritten at every start when it differs from this
    build's.
