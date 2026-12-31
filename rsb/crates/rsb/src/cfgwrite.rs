@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The one place `bar.toml` and `style.css` are written.
 //!
 //! Every write takes a lock file, checks every file it opens on the open
@@ -1246,6 +1247,10 @@ fn loads_clean(file: ConfigFile, bytes: &[u8]) -> bool {
     }
 }
 
+fn last_good(undo: &Path, file: ConfigFile) -> Option<Vec<u8>> {
+    read_small(&undo.join(last_good_name(file))).ok().flatten().filter(|b| loads_clean(file, b))
+}
+
 /// Replaces `file` with the last copy of it that loaded clean. The text it
 /// replaces becomes the before copy of a new undo entry.
 pub fn restore(dir: &Path, file: ConfigFile, opts: &WriteOpts) -> Result<Applied, SettingsError> {
@@ -1265,11 +1270,7 @@ pub fn restore(dir: &Path, file: ConfigFile, opts: &WriteOpts) -> Result<Applied
             return Err(not_config_folder(dir));
         }
         let undo_dir = dir.join(UNDO);
-        let good = read_small(&undo_dir.join(last_good_name(file)))
-            .ok()
-            .flatten()
-            .filter(|b| loads_clean(file, b))
-            .ok_or_else(nothing)?;
+        let good = last_good(&undo_dir, file).ok_or_else(nothing)?;
         let written = read_written(&undo_dir);
         let planned = [(file, FileHash::of(&good))];
         return Ok(Applied {
@@ -1280,11 +1281,7 @@ pub fn restore(dir: &Path, file: ConfigFile, opts: &WriteOpts) -> Result<Applied
         });
     }
     let mut s = open_session(dir, opts, false)?;
-    let good = read_small(&s.undo.join(last_good_name(file)))
-        .ok()
-        .flatten()
-        .filter(|b| loads_clean(file, b))
-        .ok_or_else(nothing)?;
+    let good = last_good(&s.undo, file).ok_or_else(nothing)?;
     let cur = open_current(&s.dir, file, opts.wait_lock)?;
     if let Some(h) = opts.expect.get(file)
         && h != cur.hash
@@ -1330,7 +1327,7 @@ pub fn written(dir: &Path) -> Written {
 
 /// Whether a copy of `file` that loaded clean is kept for `restore`.
 pub fn has_last_good(dir: &Path, file: ConfigFile) -> bool {
-    read_small(&dir.join(UNDO).join(last_good_name(file))).ok().flatten().is_some_and(|b| !b.is_empty())
+    last_good(&dir.join(UNDO), file).is_some()
 }
 
 /// The bar's reader keeps the text of a file that just loaded clean, for

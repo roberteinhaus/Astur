@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 // astur — Alt-drag move/resize for Windows
 //
 // Hold LEFT ALT, then:
@@ -6409,7 +6410,7 @@ fn hex_encode(value: &str) -> String {
 }
 
 fn hex_decode(value: &str) -> Option<String> {
-    if !value.len().is_multiple_of(2) {
+    if !value.len().is_multiple_of(2) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..value.len())
@@ -6424,12 +6425,17 @@ fn load_active_state() -> Vec<usize> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
     };
+    parse_active_state(&text)
+}
+
+fn parse_active_state(text: &str) -> Vec<usize> {
     text.lines()
         .find_map(|line| line.strip_prefix("active="))
         .map(|values| {
+            // One slot per monitor, even if a value is missing or invalid.
             values
                 .split(',')
-                .filter_map(|value| value.trim().parse::<usize>().ok())
+                .map(|value| value.trim().parse().unwrap_or(0))
                 .collect()
         })
         .unwrap_or_default()
@@ -6449,6 +6455,13 @@ fn queue_manager_state(mgr: &Manager) {
     STATE_CV.notify_one();
 }
 
+fn write_state_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    config::write_atomic(path, text)
+}
+
 fn state_worker() {
     loop {
         let text = {
@@ -6461,10 +6474,9 @@ fn state_worker() {
             }
         };
         let path = config_path("ASTUR_STATE", "state.conf");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Err(e) = write_state_file(&path, &text) {
+            log_error!("cannot save {}: {e}", path.display());
         }
-        let _ = std::fs::write(path, text);
     }
 }
 
@@ -6557,10 +6569,9 @@ fn mru_worker() {
             }
         };
         let path = config_path("ASTUR_MRU", "launcher-mru.conf");
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        if let Err(e) = write_state_file(&path, &text) {
+            log_error!("cannot save {}: {e}", path.display());
         }
-        let _ = std::fs::write(path, text);
     }
 }
 /// Is this process elevated (admin token)? False if the token can't be read.
@@ -7331,7 +7342,10 @@ unsafe fn restore_all_windows() {
     let list = MANAGED.lock().unwrap().clone();
     restore_windows(&list);
     // Everything is visible again — nothing left for the crash-rescue pass.
-    rescue_remove_now();
+    let path = rescue_file();
+    if let Err(e) = RESCUE.remove_now(&path) {
+        log_error!("cannot remove {}: {e}", path.display());
+    }
     // A command that outlived the wait above may still persist: it must
     // write the file again, not skip it as unchanged.
     LAST_RESCUE_HASH.store(0, Ordering::Relaxed);
@@ -20047,26 +20061,23 @@ fn apply_bar_statics(cfg: &Config) {
 
 /// Startup config load. A file that exists but cannot be read is usually an
 /// editor mid-save holding it open, which clears in milliseconds, so retry
-/// briefly; after that run on the built-in defaults WITHOUT writing anything
-/// (the user's file is still there) and hand the error back to be logged once
-/// the log level is known. `config_watcher(true)` then keeps retrying it.
+/// briefly; after that use defaults only for the failed file and report the
+/// error once the log level is known. `config_watcher(true)` keeps retrying.
 fn load_config_for_startup() -> (Config, Option<config::ConfigReadError>) {
-    let mut last_err = None;
-    for attempt in 0..4 {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut loaded = config::load_startup_config();
+    for _ in 0..3 {
+        if loaded.1.is_none() {
+            break;
         }
-        match load_config() {
-            Ok(cfg) => return (cfg, None),
-            Err(e) => last_err = Some(e),
-        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        loaded = config::load_startup_config();
     }
-    (config::default_config(), last_err)
+    loaded
 }
 
 /// Quiet time after the last change to a config file before it is read. It
-/// must span the settings GUI's back-to-back writes of both files (each a
-/// truncate then a write): see review B-10 in `config_watcher`.
+/// must span the settings GUI's back-to-back replacements of both files:
+/// see review B-10 in `config_watcher`.
 const CONFIG_QUIET: std::time::Duration = std::time::Duration::from_millis(120);
 /// With change notifications working, still compare mtimes this often, for a
 /// notification lost to a buffer overflow or never sent by a network share.
@@ -20247,11 +20258,8 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
     let wm = config_path("ASTUR_CONFIG", "astur.conf");
     let nav = config_path("ASTUR_NAVBAR", "navbar.conf");
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut last: (Option<SystemTime>, Option<SystemTime>) = if unread {
-        (None, None)
-    } else {
-        (mtime(&wm), mtime(&nav))
-    };
+    // No successful load is distinct from two missing files (both mtimes None).
+    let mut last = (!unread).then(|| (mtime(&wm), mtime(&nav)));
     // On-disk version whose read last failed, so a file that stays unreadable
     // (a UTF-16 save) logs once rather than every check.
     let mut failed: Option<(Option<SystemTime>, Option<SystemTime>)> = None;
@@ -20298,7 +20306,7 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
         // poll came round: the mtimes decide whether anything changed.
         let settled = debounce.due.take().is_some();
         let seen = (mtime(&wm), mtime(&nav));
-        if seen == last {
+        if Some(seen) == last && failed.is_none() {
             continue;
         }
         if !settled {
@@ -20327,7 +20335,7 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
                 continue;
             }
         };
-        last = seen;
+        last = Some(seen);
         failed = None;
         if cfg.auto_launch != login {
             login = cfg.auto_launch;
@@ -20707,6 +20715,7 @@ fn sync_managed(mgr: &Manager) {
 // rescue.lst (Astur's folder) whenever they change, and the next launch un-hides and
 // unparks any verified survivors before adopting windows. A graceful restore
 // deletes the file.
+// Last requested state, including a write still pending or being retried.
 static LAST_RESCUE_HASH: AtomicU64 = AtomicU64::new(0);
 
 fn rescue_file() -> std::path::PathBuf {
@@ -20716,7 +20725,7 @@ fn rescue_file() -> std::path::PathBuf {
 /// Write (or clear) the rescue list. Cheap: hashes the two sets and returns
 /// when nothing changed (the common case — it only writes on workspace
 /// switches, window moves and strip scrolls), and the disk work itself runs on
-/// the rescue writer thread (queue_rescue).
+/// the rescue writer thread.
 /// Parked = a window of an ACTIVE workspace whose last placement (LAST_SENT,
 /// which also covers a posted move not landed yet) is on no monitor. Hidden
 /// windows of a scrolling workspace may be parked too; their rescue unparks
@@ -20754,7 +20763,7 @@ fn persist_hidden(mgr: &Manager) {
         return;
     }
     if hidden.is_empty() && parked.is_empty() {
-        queue_rescue(None);
+        RESCUE.queue(None);
         return;
     }
     let mut out = String::new();
@@ -20775,59 +20784,80 @@ fn persist_hidden(mgr: &Manager) {
             }
         }
     }
-    queue_rescue(Some(out));
+    RESCUE.queue(Some(out));
 }
 
 /// rescue.lst for the writer thread, latest wins: Some(Some(text)) writes the
 /// file, Some(None) removes it. The manager only fills the slot, so a slow
 /// disk (an antivirus scan on close, after every strip scroll) never delays
 /// the next command.
-static RESCUE_REQ: Mutex<Option<Option<String>>> = Mutex::new(None);
-static RESCUE_CV: Condvar = Condvar::new();
-/// Held from taking a job to the end of its disk work, by the writer and by
-/// the exit's removal (lock order RESCUE_IO, then RESCUE_REQ), so a list
-/// queued or in flight before `rescue_remove_now` never lands after it.
-static RESCUE_IO: Mutex<()> = Mutex::new(());
-
-fn queue_rescue(job: Option<String>) {
-    *RESCUE_REQ.lock().unwrap() = Some(job);
-    RESCUE_CV.notify_one();
+#[derive(Default)]
+struct RescueQueue {
+    pending: Mutex<Option<Option<String>>>,
+    wake: Condvar,
+    // Writer and exit take io before pending. The manager never takes io.
+    io: Mutex<()>,
 }
 
-fn rescue_worker() {
-    loop {
-        {
-            let mut slot = RESCUE_REQ.lock().unwrap();
-            while slot.is_none() {
-                slot = RESCUE_CV.wait(slot).unwrap();
-            }
-        }
-        let _io = RESCUE_IO.lock().unwrap();
-        // None: the exit's removal took the job in between.
-        let Some(job) = RESCUE_REQ.lock().unwrap().take() else {
-            continue;
-        };
-        let path = rescue_file();
-        match job {
-            Some(text) => {
-                if let Some(p) = path.parent() {
-                    let _ = std::fs::create_dir_all(p);
-                }
-                let _ = std::fs::write(&path, text);
-            }
-            None => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
+static RESCUE: LazyLock<RescueQueue> = LazyLock::new(RescueQueue::default);
+
+fn remove_rescue(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 
-/// The graceful exit's removal: drops a queued list and waits out a write in
-/// flight, then deletes the file.
-fn rescue_remove_now() {
-    let _io = RESCUE_IO.lock().unwrap();
-    RESCUE_REQ.lock().unwrap().take();
-    let _ = std::fs::remove_file(rescue_file());
+impl RescueQueue {
+    fn queue(&self, job: Option<String>) {
+        *self.pending.lock().unwrap() = Some(job);
+        self.wake.notify_one();
+    }
+
+    fn flush(&self, path: &std::path::Path, retry: std::time::Duration) -> std::io::Result<()> {
+        let io = self.io.lock().unwrap();
+        let Some(job) = self.pending.lock().unwrap().take() else {
+            return Ok(()); // Exit took the job in between.
+        };
+        let result = match &job {
+            Some(text) => write_state_file(path, text),
+            None => remove_rescue(path),
+        };
+        if result.is_err() {
+            // Retry even at idle. A newer job wins, and exit must be able
+            // to cancel the retry without waiting for the backoff.
+            let mut slot = self.pending.lock().unwrap();
+            if slot.is_none() {
+                *slot = Some(job);
+                drop(io);
+                drop(self.wake.wait_timeout(slot, retry).unwrap());
+            }
+        }
+        result
+    }
+
+    fn remove_now(&self, path: &std::path::Path) -> std::io::Result<()> {
+        let _io = self.io.lock().unwrap();
+        self.pending.lock().unwrap().take();
+        remove_rescue(path)
+    }
+}
+
+fn rescue_worker() {
+    let mut failed = false;
+    loop {
+        let slot = RESCUE.pending.lock().unwrap();
+        drop(RESCUE.wake.wait_while(slot, |s| s.is_none()).unwrap());
+        let path = rescue_file();
+        match RESCUE.flush(&path, std::time::Duration::from_secs(1)) {
+            Ok(()) => failed = false,
+            Err(e) if !failed => {
+                log_error!("cannot update {}, retrying: {e}", path.display());
+                failed = true;
+            }
+            Err(_) => {}
+        }
+    }
 }
 
 /// Change detector for persist_hidden. The parked half is mixed in apart
@@ -20903,7 +20933,9 @@ unsafe fn rescue_orphans() {
             }
         }
     }
-    let _ = std::fs::remove_file(&path);
+    if let Err(e) = remove_rescue(&path) {
+        log_error!("cannot remove {}: {e}", path.display());
+    }
     if n > 0 {
         log_info!("rescued {n} window(s) hidden or parked by a previous session");
     }
@@ -22894,16 +22926,20 @@ fn fuzzy_score(query: &str, cand: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);
     }
-    let cb = cand.as_bytes();
     let mut qi = query.chars();
     let mut want = qi.next();
     let mut score = 0i32;
     let mut run = 0i32;
     let mut matched_first = false;
-    for (i, &c) in cb.iter().enumerate() {
+    let mut is_boundary = true;
+    for (i, c) in cand.chars().enumerate() {
         let Some(w) = want else { break };
-        let is_boundary = i == 0 || cb[i - 1] == b' ' || cb[i - 1] == b'-' || cb[i - 1] == b'_';
-        if (c as char).eq_ignore_ascii_case(&w) {
+        let matches = if c.is_ascii() && w.is_ascii() {
+            c.eq_ignore_ascii_case(&w)
+        } else {
+            c.to_lowercase().eq(w.to_lowercase())
+        };
+        if matches {
             if i == 0 {
                 matched_first = true;
             }
@@ -22917,11 +22953,12 @@ fn fuzzy_score(query: &str, cand: &str) -> Option<i32> {
         } else {
             run = 0;
         }
+        is_boundary = matches!(c, ' ' | '-' | '_');
     }
     if want.is_some() {
         return None; // ran out of candidate before matching all query chars
     }
-    score -= cand.len() as i32 / 8; // shorter targets slightly better
+    score -= cand.chars().count() as i32 / 8; // shorter targets slightly better
     if matched_first {
         score += 10;
     }
@@ -22964,32 +23001,28 @@ fn launcher_refilter(st: &mut LauncherState) {
     let mut filtered: Vec<Hit> = Vec::new();
 
     if let Some(q) = clip_q {
-        let q = q.to_ascii_lowercase();
         let mut scored: Vec<(i32, usize)> = st
             .clipboard
             .iter()
             .enumerate()
             .filter_map(|(i, text)| {
-                fuzzy_score(&q, &text.replace(['\r', '\n'], " ").to_ascii_lowercase())
-                    .map(|score| (score, i))
+                fuzzy_score(q, &text.replace(['\r', '\n'], " ")).map(|score| (score, i))
             })
             .collect();
         scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         filtered.extend(scored.into_iter().map(|(_, i)| Hit::Clipboard(i)));
         st.calc = None;
     } else if let Some(q) = emoji_q {
-        let q = q.to_ascii_lowercase();
         let mut scored: Vec<(i32, usize)> = st
             .emoji
             .iter()
             .enumerate()
-            .filter_map(|(i, item)| fuzzy_score(&q, &item.name_lc).map(|score| (score, i)))
+            .filter_map(|(i, item)| fuzzy_score(q, &item.name_lc).map(|score| (score, i)))
             .collect();
         scored.sort_by_key(|r| std::cmp::Reverse(r.0));
         filtered.extend(scored.into_iter().map(|(_, i)| Hit::Emoji(i)));
         st.calc = None;
     } else {
-        let q = query.to_ascii_lowercase();
         st.calc = cfg
             .launcher_source_calc
             .then(|| calc_eval(query))
@@ -23003,7 +23036,7 @@ fn launcher_refilter(st: &mut LauncherState) {
             .iter()
             .enumerate()
             .filter_map(|(i, entry)| {
-                fuzzy_score(&q, &entry.name_lc).map(|score| {
+                fuzzy_score(query, &entry.name_lc).map(|score| {
                     let boost = if cfg.launcher_mru {
                         launcher_mru_score(&entry.path)
                     } else {
@@ -23022,7 +23055,7 @@ fn launcher_refilter(st: &mut LauncherState) {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, win)| {
-                    fuzzy_score(&q, &win.title_lc).map(|score| {
+                    fuzzy_score(query, &win.title_lc).map(|score| {
                         let boost = if cfg.launcher_mru {
                             launcher_mru_score(&win.exe)
                         } else {
@@ -26663,7 +26696,7 @@ fn main() {
         let cfg_unread = cfg_err.is_some();
         apply_hook_config(&cfg); // also applies log_level, so log after this
         if let Some(e) = cfg_err {
-            log_error!("running on built-in defaults, config file left untouched: {e}");
+            log_error!("using built-in defaults for unavailable config files: {e}");
         }
         match moved {
             Some((from, to, Ok(()))) => {
@@ -29238,7 +29271,37 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn a_bad_history_key_is_skipped_without_slicing_through_a_character() {
+        for key in ["aüb", "f", "zz", "+1", "ff"] {
+            assert_eq!(hex_decode(key), None);
+        }
+        let path = r"C:\Büro\Editor.lnk";
+        assert_eq!(hex_decode(&hex_encode(path)).as_deref(), Some(path));
+    }
+
+    #[test]
+    fn bad_workspace_slots_do_not_shift_later_monitors() {
+        assert_eq!(
+            parse_active_state("version=1\nactive=2,, 4,x,1\n"),
+            [2, 0, 4, 0, 1]
+        );
+        assert!(parse_active_state("version=1\n").is_empty());
+    }
+
     // ---- launcher file search (batch 9, LAUNCH-10 / LAUNCH-11) ------------------
+
+    #[test]
+    fn launcher_matches_and_scores_characters_not_utf8_bytes() {
+        assert!(fuzzy_score("Büro", "Büro").is_some());
+        assert_eq!(
+            fuzzy_score("BÜ", "Mein Büro"),
+            fuzzy_score("bu", "Mein Buro")
+        );
+        assert_eq!(fuzzy_score("東京", "東京都"), fuzzy_score("ab", "abc"));
+        assert_eq!(fuzzy_score("Ã", "ü"), None);
+        assert!(fuzzy_score("ed", "my-editor") > fuzzy_score("ed", "myxeditor"));
+    }
 
     #[test]
     fn provisional_rows_are_the_names_every_term_still_prefixes() {
@@ -31378,6 +31441,51 @@ mod tests {
         let p = park_rect(rect(1500, 8, 2400, 1072), left, &map.all);
         assert_eq!((p.right - p.left, p.bottom - p.top), (900, 1064));
         assert!(!map.all.iter().any(|m| rects_overlap(&p, m)));
+    }
+
+    #[test]
+    fn rescue_retries_at_idle_but_new_state_and_exit_supersede_a_retry() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::time::Duration;
+        let dir = std::env::temp_dir().join(format!("astur-rescue-test-{}", std::process::id()));
+        let path = dir.join("rescue.lst");
+        let q = RescueQueue::default();
+        let flush = || q.flush(&path, Duration::ZERO);
+        let hold = || {
+            std::fs::File::options()
+                .read(true)
+                .share_mode(1)
+                .open(&path)
+                .unwrap()
+        };
+        q.queue(Some("before".into()));
+        flush().unwrap();
+        let reader = hold();
+        q.queue(Some("hidden".into()));
+        assert!(flush().is_err());
+        drop(reader);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "before");
+        flush().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hidden");
+
+        let reader = hold();
+        q.queue(None);
+        assert!(flush().is_err());
+        q.queue(Some("new".into()));
+        drop(reader);
+        flush().unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+
+        let reader = hold();
+        q.queue(Some("pending".into()));
+        assert!(flush().is_err());
+        drop(reader);
+        q.remove_now(&path).unwrap();
+        flush().unwrap();
+        assert!(!path.exists());
+        q.queue(None);
+        flush().unwrap();
+        std::fs::remove_dir(dir).unwrap();
     }
 
     #[test]

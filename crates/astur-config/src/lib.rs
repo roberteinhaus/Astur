@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Runtime configuration: the `Config` struct, its documented-default file
 //! templates, and the key/value parser. No Win32 — pure data and string work.
 
@@ -1633,8 +1634,8 @@ const DEFAULT_CONFIG: &str = "\
 # Regen    : delete this file and relaunch to get a fresh, fully-commented copy.
 # Encoding : save as UTF-8. The window manager never overwrites a file it
 #            cannot read (a UTF-16 \"Unicode\" save, or one locked mid-save): it
-#            keeps its current settings (built-in defaults at startup), logs the
-#            error to astur.log and tries again.
+#            keeps its current settings (defaults for the failed file at startup),
+#            logs the error to astur.log and tries again.
 #
 # Syntax   : one  key = value  per line. '#' starts a comment. Blank lines and
 #            surrounding whitespace are ignored. Unknown keys are ignored, so a
@@ -2850,14 +2851,18 @@ fn parse_widget_colors(v: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// NaN survives clamping and makes an unchanged config compare unequal.
+fn parse_fraction(s: &str) -> Option<f32> {
+    s.trim().parse::<f32>().ok().filter(|n| !n.is_nan())
+}
+
 /// Parse a space/comma-separated list of fractions, each clamped to `lo..=hi`.
 /// Invalid tokens are dropped, and a list with nothing valid gives `default`:
 /// an empty preset cycle would leave the cycle keys with nothing to step to.
 fn parse_fractions(v: &str, lo: f32, hi: f32, default: &[f32]) -> Vec<f32> {
     let l: Vec<f32> = v
         .split([',', ' ', '\t'])
-        .filter_map(|s| s.trim().parse::<f32>().ok())
-        .filter(|n| !n.is_nan())
+        .filter_map(parse_fraction)
         .map(|n| n.clamp(lo, hi))
         .collect();
     if l.is_empty() {
@@ -3077,8 +3082,7 @@ fn moved_path(path: &str, other: &Path, dir: &Path) -> Option<String> {
     Some(dir.join(rest).to_string_lossy().into_owned())
 }
 
-/// A config file that exists (or may exist) but could not be read. The file
-/// has been left exactly as it was; the caller decides what to run on.
+/// A config file that could not be read or created.
 #[derive(Debug)]
 pub struct ConfigReadError {
     pub path: std::path::PathBuf,
@@ -3087,7 +3091,7 @@ pub struct ConfigReadError {
 
 impl std::fmt::Display for ConfigReadError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cannot read {}: {}", self.path.display(), self.error)
+        write!(f, "cannot load {}: {}", self.path.display(), self.error)
     }
 }
 
@@ -3109,16 +3113,71 @@ pub fn read_existing(path: &std::path::Path) -> Result<Option<String>, ConfigRea
     }
 }
 
+/// Replace a config or state file whole or not at all. Flush a sibling
+/// before renaming over the target (on the same volume). Follow an existing
+/// symlink, and never truncate or clean up somebody else's staging file.
+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let path = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        // Never replace a symlink whose target could not be resolved.
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound && path.is_symlink() => return Err(e),
+        // Missing, or on a volume (some RAM disks) that cannot resolve paths.
+        Err(_) => path.to_path_buf(),
+    };
+    let mut tmp = path.as_os_str().to_owned();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    tmp.push(format!(".{}.{id}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| std::fs::rename(&tmp, &path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Read a config file, writing `default` the first time it is missing (and
 /// only then: see `read_existing`).
 fn read_or_create(path: &std::path::Path, default: &str) -> Result<String, ConfigReadError> {
     if let Some(t) = read_existing(path)? {
         return Ok(t);
     }
+    create_default(path, default).map_err(|error| ConfigReadError {
+        path: path.to_path_buf(),
+        error,
+    })
+}
+
+fn create_default(path: &Path, default: &str) -> std::io::Result<String> {
+    use std::io::Write;
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent)?;
     }
-    let _ = std::fs::write(path, default);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    // A reader racing the first write must retry rather than take a partial file.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return std::fs::read_to_string(path);
+        }
+        Err(e) => return Err(e),
+    };
+    if let Err(e) = file.write_all(default.as_bytes()) {
+        drop(file);
+        std::fs::remove_file(path)?;
+        return Err(e);
+    }
     println!("wrote default config: {}", path.display());
     Ok(default.to_string())
 }
@@ -3127,14 +3186,27 @@ fn read_or_create(path: &std::path::Path, default: &str) -> Result<String, Confi
 /// bar), creating each with documented defaults when missing. A file that
 /// exists but cannot be read is an error, never a reason to rewrite it.
 pub fn load_config() -> Result<Config, ConfigReadError> {
-    let mut c = Config::defaults();
-    let wm = config_path("ASTUR_CONFIG", "astur.conf");
-    parse_into_from(&mut c, &read_or_create(&wm, DEFAULT_CONFIG)?, "astur.conf");
-    let nav = config_path("ASTUR_NAVBAR", "navbar.conf");
-    parse_into_from(
-        &mut c,
-        &read_or_create(&nav, DEFAULT_NAVBAR)?,
-        "navbar.conf",
+    match load_startup_config() {
+        (cfg, None) => Ok(cfg),
+        (_, Some(e)) => Err(e),
+    }
+}
+
+/// Only startup has no last good config. Keep the readable half and report
+/// the first error; a live reload instead rejects the whole pair.
+pub fn load_startup_config() -> (Config, Option<ConfigReadError>) {
+    load_paths(
+        &config_path("ASTUR_CONFIG", "astur.conf"),
+        &config_path("ASTUR_NAVBAR", "navbar.conf"),
+    )
+}
+
+fn load_paths(wm: &Path, nav: &Path) -> (Config, Option<ConfigReadError>) {
+    let wm = read_or_create(wm, DEFAULT_CONFIG);
+    let nav = read_or_create(nav, DEFAULT_NAVBAR);
+    let mut c = parse_pair(
+        wm.as_deref().unwrap_or(DEFAULT_CONFIG),
+        nav.as_deref().unwrap_or(DEFAULT_NAVBAR),
     );
     // Wallpapers picked inside the folder before a move (#26) follow it,
     // unless they are still where the file says.
@@ -3151,7 +3223,7 @@ pub fn load_config() -> Result<Config, ConfigReadError> {
             }
         }
     }
-    Ok(c)
+    (c, wm.err().or_else(|| nav.err()))
 }
 
 /// The settings a freshly written pair of default files would give, built in
@@ -3204,7 +3276,7 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                 }
             }
             "master_ratio" => {
-                if let Ok(n) = v.parse::<f32>() {
+                if let Some(n) = parse_fraction(v) {
                     c.master_ratio = n.clamp(0.1, 0.9);
                 }
             }
@@ -3282,10 +3354,8 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                 };
             }
             "scroll_default_width" => {
-                if let Ok(n) = v.parse::<f32>() {
-                    if !n.is_nan() {
-                        c.scroll_default_width = n.clamp(0.1, 1.0);
-                    }
+                if let Some(n) = parse_fraction(v) {
+                    c.scroll_default_width = n.clamp(0.1, 1.0);
                 }
             }
             "scroll_width_presets" => {
@@ -3319,7 +3389,7 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
             "terminal" => c.terminal = v.to_string(),
             "browser" => c.browser = v.to_string(),
             "unfocused_opacity" => {
-                if let Ok(n) = v.parse::<f32>() {
+                if let Some(n) = parse_fraction(v) {
                     c.unfocused_opacity = n.clamp(0.1, 1.0);
                 }
             }
@@ -5261,6 +5331,9 @@ outer_gap = 4
         parse_into(&mut c, "master_ratio = 2.0\nunfocused_opacity = -1");
         assert_eq!(c.master_ratio, 0.9);
         assert_eq!(c.unfocused_opacity, 0.1);
+        let before = c.clone();
+        parse_into(&mut c, "master_ratio = NaN\nunfocused_opacity = NaN");
+        assert!(c == before, "NaN must not leave Settings permanently dirty");
     }
 
     #[test]
@@ -6464,6 +6537,34 @@ floating = true"
         assert_eq!(text, DEFAULT_CONFIG);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), DEFAULT_CONFIG);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_created_after_the_missing_check_wins() {
+        let dir = scratch_dir("race");
+        let path = dir.join("astur.conf");
+        let text = "workspaces = 4\n";
+        std::fs::write(&path, text).unwrap();
+        assert_eq!(create_default(&path, DEFAULT_CONFIG).unwrap(), text);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_creation_reports_the_path_and_keeps_the_other_file() {
+        let dir = scratch_dir("blocked");
+        let wm = dir.join("astur.conf");
+        let nav = wm.join("navbar.conf");
+        std::fs::write(&wm, "workspaces = 4\n").unwrap();
+        assert!(create_default(&nav, DEFAULT_NAVBAR).is_err());
+        let (cfg, error) = load_paths(&wm, &nav);
+        assert_eq!(error.unwrap().path, nav);
+        assert_eq!(cfg.workspaces, 4);
+        std::fs::write(&wm, "height = 42\n").unwrap();
+        let (cfg, error) = load_paths(&nav, &wm);
+        assert_eq!(error.unwrap().path, nav);
+        assert_eq!(cfg.bar_height, 42);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

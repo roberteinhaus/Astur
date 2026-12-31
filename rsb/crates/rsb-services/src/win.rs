@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Small Win32 helpers shared by the services: owned handles, events, wide
 //! strings, user and session identity.
 
@@ -122,7 +123,7 @@ fn token_sid_string(token: &Owned) -> Result<String, String> {
     out
 }
 
-/// The current user's SID as text (`S-1-5-21-...`).
+/// The current user's SID as text, for example `S-1-5-21-...` or `S-1-12-1-...`.
 pub(crate) fn current_sid_string() -> Result<String, String> {
     let mut token = HANDLE::default();
     // SAFETY: the pseudo handle is always valid; `token` receives a new handle.
@@ -220,9 +221,11 @@ mod tests {
     }
 
     #[test]
-    fn the_user_sid_has_the_usual_shape() {
+    fn the_user_sid_is_numeric_and_accepted_in_a_pipe_dacl() {
         let sid = current_sid_string().expect("a SID");
-        assert!(sid.starts_with("S-1-5-"), "{}", sid.len());
+        // The identifier authority depends on the account, not always NT (5).
+        assert!(sid.starts_with("S-1-"));
+        assert!(canonical_dacl(&format!("D:P(A;;GA;;;{sid})")).is_ok());
     }
 
     #[test]

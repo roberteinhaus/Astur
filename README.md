@@ -2,11 +2,14 @@
 
 A free, portable tiling window manager for Windows 10 and 11, written in Rust.
 
-[![GitHub release](https://img.shields.io/github/v/release/Page011/Astur)](https://github.com/Page011/Astur/releases/latest)
+> This is Robert Einhaus's fork of [Page011/Astur](https://github.com/Page011/Astur), with its own
+> releases from 3.1.1 on. It is not an official release of the original project.
+
+[![GitHub release](https://img.shields.io/github/v/release/roberteinhaus/Astur)](https://github.com/roberteinhaus/Astur/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Website](https://img.shields.io/badge/website-astur.app-366382)](https://astur.app)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-orange.svg)](https://www.rust-lang.org)
-[![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6.svg)](https://github.com/Page011/Astur/releases/latest)
+[![Platform: Windows 10/11](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6.svg)](https://github.com/roberteinhaus/Astur/releases/latest)
 
 ![Astur tiling windows with a status bar on a live Windows desktop](https://astur.app/astur-showcase-poster.webp)
 
@@ -19,18 +22,22 @@ A free, portable tiling window manager for Windows 10 and 11, written in Rust.
 - 10 workspaces, up to 20.
 - Hold Alt and drag anywhere on a window to move it, or right-drag to resize it.
 - A status bar on every monitor: RSB, which you can restyle, give your own
-  widgets ([how](https://github.com/Page011/Astur/blob/main/rsb/docs/tutorial.md))
+  widgets ([how](https://github.com/roberteinhaus/Astur/blob/main/rsb/docs/tutorial.md))
   or a look someone shared,
-  Astur's own bar from 2.5, [YASB](https://github.com/Page011/Astur/blob/main/integrations/yasb/README.md),
+  Astur's own bar from 2.5, [YASB](https://github.com/roberteinhaus/Astur/blob/main/integrations/yasb/README.md),
   or none. Upgrading from 2.5 keeps the bar you had.
 - A launcher with file search, and a system menu for power and Settings.
 - A Settings app: changes apply at once. Or edit the commented config,
   `%APPDATA%\Astur\astur.conf`. When `astur-settings.exe` is absent (portable
   build), opening Settings opens `astur.conf` in your default editor.
 
+If Astur cannot read or create `astur.conf` or `navbar.conf` at startup, it
+uses defaults for that file only. A failed live reload keeps the last working
+settings. Astur logs the error and retries.
+
 ## Install
 
-Download from the [latest release](https://github.com/Page011/Astur/releases/latest):
+Download from the [latest release](https://github.com/roberteinhaus/Astur/releases/latest):
 
 - **Installer (recommended):** `Astur-Setup-<version>.exe`. Installs for you
   only, no admin needed, with Settings and RSB. Starts Astur when you sign in
@@ -78,7 +85,7 @@ Needs Windows, [Rust stable](https://rustup.rs) (MSVC) and the Visual Studio C++
 Build Tools. Build in PowerShell: in Git Bash, its own `link` can shadow MSVC's.
 
 ```powershell
-git clone https://github.com/Page011/Astur
+git clone https://github.com/roberteinhaus/Astur
 cd Astur
 cargo build --release    # astur.exe and astur-settings.exe
 cd rsb
@@ -91,12 +98,15 @@ Tests and checks: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Run `%LOCALAPPDATA%\Programs\Astur\Astur.exe --check` in a terminal (portable:
 `astur-windows-x64.exe --check`) and attach the report it saves
-(`astur-check.txt`, in the config folder) to an [issue](https://github.com/Page011/Astur/issues).
+(`astur-check.txt`, in the config folder) when you report a problem. Report problems
+with this fork here, not to the original project.
 
 ## Licence
 
-Apache-2.0, see [LICENSE](LICENSE). Created and maintained by **Nigel**. Astur is
-an independent project, not affiliated with any other window manager.
+Apache-2.0, see [LICENSE](LICENSE). Created by **Nigel** ([Page011/Astur](https://github.com/Page011/Astur)).
+This fork is modified and maintained by **Robert Einhaus**; changed source files
+say so at the top. Astur is an independent project, not affiliated with any other
+window manager.
 
 ## Star History
 

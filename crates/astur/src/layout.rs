@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Tiling layout math: pure geometry, no Win32 state. Given a work area and a
 //! window count, produce the target rectangle for each window. The scrolling
 //! strip (bottom of the file) also decides where off-screen tiles go.
@@ -7,31 +8,24 @@ use windows::Win32::Foundation::RECT;
 /// Master-stack layout: one master column on the left,
 /// the remaining windows stacked vertically on the right.
 pub(crate) fn master_stack(area: RECT, n: usize, ratio: f32, outer: i32, inner: i32) -> Vec<RECT> {
-    let mut out = Vec::with_capacity(n);
     let x0 = area.left + outer;
     let y0 = area.top + outer;
     let w = area.right - area.left - 2 * outer;
     let h = area.bottom - area.top - 2 * outer;
-    if n == 0 || w <= 0 || h <= 0 {
-        return out;
+    // Like grid_cells, stack instead of dropping windows below one pixel per cell.
+    if n <= 1 || w < 2 || h < (n - 1) as i32 {
+        return monocle_layout(area, n, outer);
     }
-    if n == 1 {
-        out.push(RECT {
-            left: x0,
-            top: y0,
-            right: x0 + w,
-            bottom: y0 + h,
-        });
-        return out;
-    }
+    let mut out = Vec::with_capacity(n);
     // Clamp the gaps to what actually fits. `inner_gap` accepts up to 500 in the
     // config, and on a small work area with many stacked windows the unclamped
     // arithmetic produced rects with bottom < top — SetWindowPos then does
     // something arbitrary (review B-11). `grid_cells` has always guarded this
     // with `fitted_gap`; master and dwindle did not.
     let col_gap = fitted_gap(w, 2, inner);
-    let master_w = ((w - col_gap) as f32 * ratio) as i32;
-    let stack_w = (w - col_gap) - master_w;
+    let available = w - col_gap;
+    let master_w = ((available as f32 * ratio) as i32).clamp(1, available - 1);
+    let stack_w = available - master_w;
     out.push(RECT {
         left: x0,
         top: y0,
@@ -41,13 +35,10 @@ pub(crate) fn master_stack(area: RECT, n: usize, ratio: f32, outer: i32, inner: 
     let sx = x0 + master_w + col_gap;
     let sc = (n - 1) as i32;
     let row_gap = fitted_gap(h, n - 1, inner);
-    let each = ((h - (sc - 1) * row_gap) / sc).max(1);
+    let each = (h - (sc - 1) * row_gap) / sc;
     for i in 0..sc {
         let sy = y0 + i * (each + row_gap);
         let bottom = if i == sc - 1 { y0 + h } else { sy + each };
-        if bottom <= sy || sx + stack_w <= sx {
-            break; // out of room; better to leave a window put than invert it
-        }
         out.push(RECT {
             left: sx,
             top: sy,
@@ -1548,6 +1539,17 @@ mod tests {
         // Was: `each` went <= 0 and every stack rect came out with bottom < top.
         let v = master_stack(r(0, 0, 800, 600), 12, 0.5, 0, 500);
         assert!(v.iter().all(|c| c.right > c.left && c.bottom > c.top));
+    }
+
+    #[test]
+    fn master_keeps_a_pixel_per_tile_or_stacks_when_even_that_wont_fit() {
+        let area = r(0, 0, 800, 600);
+        let tiles = master_stack(area, 2, 0.4, 150, 500);
+        assert_eq!(tiles.len(), 2);
+        assert_sane("master", area, &tiles, true);
+        for area in [r(0, 0, 1, 30), r(0, 0, 30, 2)] {
+            assert_eq!(master_stack(area, 4, 0.5, 0, 0), vec![area; 4]);
+        }
     }
 
     #[test]

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The writer on real files in scratch folders: hand edits, refusals, the
 //! undo entries, crashes, and the lock.
 
@@ -1144,6 +1145,17 @@ fn restore_puts_last_good_back() {
 }
 
 #[test]
+fn empty_copies_are_available_for_restore() {
+    let dir = folder(BAR, CSS);
+    for f in ConfigFile::ALL {
+        assert!(keep_last_good(dir.path(), f, b""));
+        assert!(has_last_good(dir.path(), f), "{f}");
+        restore(dir.path(), f, &opts()).unwrap();
+        assert_eq!(read(dir.path(), f.name()), "");
+    }
+}
+
+#[test]
 fn a_copy_that_does_not_load_is_not_restored() {
     let dir = folder(BAR, CSS);
     let undo_dir = dir.path().join(".undo");
@@ -1152,6 +1164,7 @@ fn a_copy_that_does_not_load_is_not_restored() {
     std::fs::write(undo_dir.join("last-good.style.css.txt"), "bar { color: red \n").unwrap();
     let before = read(dir.path(), "bar.toml");
     for f in ConfigFile::ALL {
+        assert!(!has_last_good(dir.path(), f), "{f}");
         assert_eq!(restore(dir.path(), f, &opts()).unwrap_err().code, ErrorCode::NothingToRestore, "{f}");
     }
     assert_eq!(read(dir.path(), "bar.toml"), before);

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 mod common;
 
 use std::sync::Arc;
@@ -174,6 +175,20 @@ fn set_image_size_damages_the_image_node_and_gives_it_its_size() {
     let d = f.dirty.expect("damaged");
     let b = RectPx::outward(&before);
     assert!(d.x0 <= b.x0 && d.x1 >= b.x1, "{d:?} covers {b:?}");
+}
+
+#[test]
+fn forgetting_an_image_clears_its_natural_size_and_redraws_once() {
+    let t0 = Instant::now();
+    let mut s = scene_with(BASE, 300, 1.0, Some(boxed(vec![image_element(None, None)])), None, None);
+    s.set_image_size("img-one", 20, 10);
+    frame(&mut s, t0);
+    assert_eq!(node_by_class(&s, "pic").rect.w, 20.0);
+    s.forget_image_size("img-one");
+    assert!(frame(&mut s, at(t0, 5)).dirty.is_some());
+    assert_eq!(node_by_class(&s, "pic").rect.w, 0.0);
+    s.forget_image_size("img-one");
+    assert_eq!(frame(&mut s, at(t0, 10)).dirty, None);
 }
 
 #[test]

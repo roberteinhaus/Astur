@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The UI thread's side of the bar: bars, scenes, the renderer, presenting
 //! frames, input, config reloads, plates and the test flags. Everything that
 //! blocks or reads a file lives on another thread; this one only drains its
@@ -389,9 +390,9 @@ impl App {
                 self.remove_app_images();
             }
             UiMsg::DropServiceImage { key } => {
-                if self.service_images.remove(&mut self.renderer, &key) {
-                    self.image_sizes.remove(&key);
-                }
+                self.service_images.remove(&mut self.renderer, &key);
+                // The renderer may already have evicted the pixels.
+                self.forget_image_size(&key);
             }
             UiMsg::Stalled { instance, for_ms } => {
                 let name = self.name_of(instance);
@@ -509,6 +510,14 @@ impl App {
         self.popups.image_size(key, width, height);
     }
 
+    fn forget_image_size(&mut self, key: &str) {
+        self.image_sizes.remove(key);
+        for bar in &mut self.bars {
+            bar.scene.forget_image_size(key);
+        }
+        self.popups.forget_image_size(key);
+    }
+
     fn fail_image(&mut self, key: &Arc<str>, why: &str) {
         log::warn!("an image could not be loaded: {why}");
         self.images_requested.failed(key, clock::now());
@@ -534,7 +543,10 @@ impl App {
     /// this when no open popup uses them any more. Returns how many it held.
     pub fn remove_app_images(&mut self) -> usize {
         let held = self.service_images.remove_apps(&mut self.renderer);
-        self.image_sizes.retain(|k, _| !k.starts_with(crate::service_images::APPS_PREFIX));
+        let icons = self.image_sizes.keys().filter(|k| k.starts_with(crate::service_images::APPS_PREFIX));
+        for key in icons.cloned().collect::<Vec<_>>() {
+            self.forget_image_size(&key);
+        }
         log::debug!("dropped {held} launcher icons");
         self.stats.emit("apps_icons", json!({"dropped": held}));
         rsb_services::trim_heap_soon();
@@ -1376,11 +1388,8 @@ mod tests {
         ConfigUpdate { kind, hashes: built.hashes, built, notified_wall_ms: 0 }
     }
 
-    #[test]
-    fn a_swapped_in_version_is_published_after_the_bars_have_drawn_it() {
-        let dir = TempDir::new("app-applied");
+    fn test_app(dir: &TempDir, script_tx: Sender<ScriptIn>) -> App {
         let (ui_tx, ui_rx) = channel::<UiMsg>();
-        let (script_tx, _script_rx) = channel::<ScriptIn>();
         let o = AppOptions {
             config_dir: dir.path().to_path_buf(),
             log_file: dir.path().join("rsb.log"),
@@ -1392,7 +1401,7 @@ mod tests {
             gated: true,
             overlays: Arc::new(OverlayWatch::default()),
         };
-        let mut app = App::new(
+        App::new(
             o,
             Arc::new(Stats::off()),
             ui_rx,
@@ -1400,7 +1409,31 @@ mod tests {
             ImageLoader::start(ui_tx, Arc::new(NoWake)),
             Renderer::new(FontConfig::default()),
             true,
-        );
+        )
+    }
+
+    #[test]
+    fn service_image_sizes_expire_even_after_the_renderer_evicted_the_pixels() {
+        let dir = TempDir::new("app-images");
+        let (tx, _rx) = channel();
+        let mut app = test_app(&dir, tx);
+        let mut win = Headless::new(&[(1920, 1080, 96)]);
+        for key in ["rsb-image:media/1", "rsb-image:media/10", "rsb-image:apps/icon"] {
+            app.learn_image_size(&Arc::from(key), 10, 10);
+        }
+        app.on_msg(&mut win, UiMsg::DropServiceImage { key: Arc::from("rsb-image:media/1") });
+        assert!(!app.image_sizes.contains_key("rsb-image:media/1"));
+        assert!(app.image_sizes.contains_key("rsb-image:apps/icon"));
+        app.on_msg(&mut win, UiMsg::DropAppImages);
+        assert_eq!(app.image_sizes.len(), 1);
+        assert!(app.image_sizes.contains_key("rsb-image:media/10"));
+    }
+
+    #[test]
+    fn a_swapped_in_version_is_published_after_the_bars_have_drawn_it() {
+        let dir = TempDir::new("app-applied");
+        let (script_tx, _script_rx) = channel::<ScriptIn>();
+        let mut app = test_app(&dir, script_tx);
         let state = Arc::new(AppliedState::new("c".into(), "l".into()));
         app.set_applied(Arc::clone(&state));
         let mut win = Headless::new(&[(1920, 1080, 96)]);

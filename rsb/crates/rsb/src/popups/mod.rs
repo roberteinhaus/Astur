@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The popup manager, on the UI thread. It owns the windows and scenes of
 //! every popup, menu, tooltip and overlay; the script decides when one
 //! should be open (`PopupProps::open`), and this decides everything the
@@ -326,6 +327,12 @@ impl Popups {
     pub fn image_size(&mut self, key: &str, width: u32, height: u32) {
         for m in &mut self.managed {
             m.scene.set_image_size(key, width, height);
+        }
+    }
+
+    pub fn forget_image_size(&mut self, key: &str) {
+        for m in &mut self.managed {
+            m.scene.forget_image_size(key);
         }
     }
 

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 // Astur Settings — the GUI for astur.conf / navbar.conf.
 //
 // Runs as a SEPARATE process from the window manager (a GUI crash must never
@@ -19,11 +20,11 @@ use astur_config::{
     format_launcher_entries, format_system_actions, format_window_rules, gap_entry, gaps_text,
     key_to_vk, layout_step, parse_chord, parse_gaps, parse_hotkeys, parse_into,
     parse_launcher_entries, parse_pair, parse_system_actions, parse_window_rules, pin_theme_color,
-    set_conf_key, text_on, vk_to_key, workspace_label, Action, BarPreset, BarRoles, BindIssue,
-    Config, HotkeyDef, LauncherEntry, Level, MainKey, StatusBar, SystemAction, WindowRule,
-    BAR_ACTIONS, BAR_CLICK_DEFAULTS, BAR_CLICK_WIDGETS, BAR_DARK, BAR_LIGHT, BAR_PRESETS,
-    BAR_WIDGETS, DEFAULT_FOCUSED_BORDER, LAYOUTS, MAX_WORKSPACES, MOD_ALT, MOD_CTRL, MOD_HYPER,
-    MOD_SHIFT, MOD_WIN, PALETTES, SWATCH_NAMES,
+    set_conf_key, text_on, vk_to_key, workspace_label, write_atomic, Action, BarPreset, BarRoles,
+    BindIssue, Config, HotkeyDef, LauncherEntry, Level, MainKey, StatusBar, SystemAction,
+    WindowRule, BAR_ACTIONS, BAR_CLICK_DEFAULTS, BAR_CLICK_WIDGETS, BAR_DARK, BAR_LIGHT,
+    BAR_PRESETS, BAR_WIDGETS, DEFAULT_FOCUSED_BORDER, LAYOUTS, MAX_WORKSPACES, MOD_ALT, MOD_CTRL,
+    MOD_HYPER, MOD_SHIFT, MOD_WIN, PALETTES, SWATCH_NAMES,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontFamily, FontId, Layout, Margin, RichText, Sense,
@@ -1625,7 +1626,11 @@ impl App {
         pct(
             ui,
             f,
-            ("Main window size", "How much of the screen's width the big window gets in Main + side, and the first split in Spiral.", "master_ratio"),
+            (
+                "Main window size",
+                "How much of the available width the main window gets in Main + side.",
+                "master_ratio",
+            ),
             &mut c.master_ratio,
             d.master_ratio,
             0.10..=0.90,
@@ -3500,7 +3505,7 @@ impl App {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.hyperlink_to("astur.app", "https://astur.app");
-                ui.hyperlink_to("GitHub", "https://github.com/Page011/Astur");
+                ui.hyperlink_to("GitHub", "https://github.com/roberteinhaus/Astur");
             });
         });
     }
@@ -7212,30 +7217,6 @@ fn mtimes(paths: &[PathBuf; 2]) -> [Option<SystemTime>; 2] {
     paths
         .each_ref()
         .map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
-}
-
-/// Replace a config file whole or not at all. `std::fs::write` truncates
-/// first, so a full disk or a kill mid-write left the user's file empty, and
-/// instant apply writes on every finished edit. A sibling temp file, flushed,
-/// then renamed over it (MoveFileExW with REPLACE_EXISTING: atomic on one
-/// volume). The real path, so a symlinked conf stays a symlink; on any
-/// failure the temp goes and the original is untouched.
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let r = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        std::io::Write::write_all(&mut f, text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, &path)
-    })();
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
 }
 
 /// A slider that clamps only what the user drags or types. egui's default
@@ -12604,10 +12585,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20)); // a newer mtime
             std::fs::write(&paths[0], text).unwrap();
         };
+        let sibling = paths[0].with_file_name("astur.conf.tmp");
+        std::fs::write(&sibling, "outside").unwrap();
         app.cfg.outer_gap = 20;
         app.commit();
         assert_eq!(read(), "outer_gap = 20\n");
-        assert!(!paths[0].with_file_name("astur.conf.tmp").exists());
+        assert_eq!(std::fs::read_to_string(&sibling).unwrap(), "outside");
         hand_edit("outer_gap = 24\n");
         app.undo();
         assert_eq!(read(), "outer_gap = 24\n", "the hand edit stays");
@@ -12629,7 +12612,7 @@ mod tests {
         let dir = temp_paths("atomic", "", "")[0].with_file_name("sub");
         std::fs::create_dir_all(&dir).unwrap();
         assert!(write_atomic(&dir, "x").is_err());
-        assert!(!dir.with_file_name("sub.tmp").exists());
+        assert_eq!(std::fs::read_dir(dir.parent().unwrap()).unwrap().count(), 3);
         assert!(dir.is_dir());
     }
 

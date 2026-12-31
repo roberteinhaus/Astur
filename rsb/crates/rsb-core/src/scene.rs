@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! One bar's scene: widget trees in, a draw list and a damage rectangle out.
 //!
 //! The bar is a fixed skeleton the scene builds itself:
@@ -320,7 +321,7 @@ pub struct Scene {
     image_sizes: HashMap<String, (u32, u32)>,
     image_failed: HashSet<String>,
     /// Image keys whose nodes must be redrawn even if the draw list is equal.
-    image_touched: Vec<String>,
+    image_touched: HashSet<String>,
     /// A menu item was picked since the last pointer or key result.
     pick_pending: bool,
 
@@ -458,7 +459,7 @@ impl Scene {
             bar_plate: None,
             image_sizes: HashMap::new(),
             image_failed: HashSet::new(),
-            image_touched: Vec::new(),
+            image_touched: HashSet::new(),
             pick_pending: false,
             hover: HashSet::new(),
             active: HashSet::new(),
@@ -631,8 +632,16 @@ impl Scene {
     pub fn set_image_size(&mut self, key: &str, width: u32, height: u32) {
         self.image_sizes.insert(key.to_string(), (width, height));
         self.image_failed.remove(key);
-        self.image_touched.push(key.to_string());
+        self.image_touched.insert(key.to_string());
         self.touch();
+    }
+
+    /// An expired service image is no longer sized, but is not a load failure.
+    pub fn forget_image_size(&mut self, key: &str) {
+        if let Some((name, _)) = self.image_sizes.remove_entry(key) {
+            self.image_touched.insert(name);
+            self.touch();
+        }
     }
 
     /// The image at `key` could not be loaded: nodes using it keep their
@@ -641,7 +650,7 @@ impl Scene {
     pub fn image_failed(&mut self, key: &str) {
         self.image_sizes.remove(key);
         self.image_failed.insert(key.to_string());
-        self.image_touched.push(key.to_string());
+        self.image_touched.insert(key.to_string());
         self.touch();
     }
 
@@ -713,10 +722,10 @@ impl Scene {
         self.full_redraw = false;
         // An image or svg icon that just arrived (or failed) must be drawn even
         // when the list did not change.
-        for key in std::mem::take(&mut self.image_touched) {
+        if !self.image_touched.is_empty() {
             for item in &list.items {
                 if let crate::draw::DrawCmd::Image { key: k, .. } | crate::draw::DrawCmd::Svg { key: k, .. } = &item.cmd
-                    && k.as_ref() == key
+                    && self.image_touched.contains(k.as_ref())
                 {
                     let surface = RectPx::new(0, 0, list.width as i32, list.height as i32);
                     let r = RectPx::outward(&item.bounds).intersect(&surface);
@@ -726,6 +735,7 @@ impl Scene {
                     };
                 }
             }
+            self.image_touched.clear();
         }
         stats.draw_us = t2.elapsed().as_micros() as u32;
         self.last_draw = Some(list.clone());
