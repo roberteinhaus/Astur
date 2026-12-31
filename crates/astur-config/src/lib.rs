@@ -2850,14 +2850,18 @@ fn parse_widget_colors(v: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// NaN survives clamping and makes an unchanged config compare unequal.
+fn parse_fraction(s: &str) -> Option<f32> {
+    s.trim().parse::<f32>().ok().filter(|n| !n.is_nan())
+}
+
 /// Parse a space/comma-separated list of fractions, each clamped to `lo..=hi`.
 /// Invalid tokens are dropped, and a list with nothing valid gives `default`:
 /// an empty preset cycle would leave the cycle keys with nothing to step to.
 fn parse_fractions(v: &str, lo: f32, hi: f32, default: &[f32]) -> Vec<f32> {
     let l: Vec<f32> = v
         .split([',', ' ', '\t'])
-        .filter_map(|s| s.trim().parse::<f32>().ok())
-        .filter(|n| !n.is_nan())
+        .filter_map(parse_fraction)
         .map(|n| n.clamp(lo, hi))
         .collect();
     if l.is_empty() {
@@ -3269,7 +3273,7 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                 }
             }
             "master_ratio" => {
-                if let Ok(n) = v.parse::<f32>() {
+                if let Some(n) = parse_fraction(v) {
                     c.master_ratio = n.clamp(0.1, 0.9);
                 }
             }
@@ -3347,10 +3351,8 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                 };
             }
             "scroll_default_width" => {
-                if let Ok(n) = v.parse::<f32>() {
-                    if !n.is_nan() {
-                        c.scroll_default_width = n.clamp(0.1, 1.0);
-                    }
+                if let Some(n) = parse_fraction(v) {
+                    c.scroll_default_width = n.clamp(0.1, 1.0);
                 }
             }
             "scroll_width_presets" => {
@@ -3384,7 +3386,7 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
             "terminal" => c.terminal = v.to_string(),
             "browser" => c.browser = v.to_string(),
             "unfocused_opacity" => {
-                if let Ok(n) = v.parse::<f32>() {
+                if let Some(n) = parse_fraction(v) {
                     c.unfocused_opacity = n.clamp(0.1, 1.0);
                 }
             }
@@ -5326,6 +5328,9 @@ outer_gap = 4
         parse_into(&mut c, "master_ratio = 2.0\nunfocused_opacity = -1");
         assert_eq!(c.master_ratio, 0.9);
         assert_eq!(c.unfocused_opacity, 0.1);
+        let before = c.clone();
+        parse_into(&mut c, "master_ratio = NaN\nunfocused_opacity = NaN");
+        assert!(c == before, "NaN must not leave Settings permanently dirty");
     }
 
     #[test]

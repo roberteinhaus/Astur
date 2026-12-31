@@ -1625,7 +1625,11 @@ impl App {
         pct(
             ui,
             f,
-            ("Main window size", "How much of the screen's width the big window gets in Main + side, and the first split in Spiral.", "master_ratio"),
+            (
+                "Main window size",
+                "How much of the available width the main window gets in Main + side.",
+                "master_ratio",
+            ),
             &mut c.master_ratio,
             d.master_ratio,
             0.10..=0.90,
