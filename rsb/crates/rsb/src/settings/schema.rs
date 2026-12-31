@@ -3,7 +3,7 @@
 //! type and limits, built from the parser's own tables so no limit is
 //! written twice. `docs/settings-schema.json` is the committed output.
 
-use rsb_core::config::{BAR_SPECS, BUILTIN_PRESETS, CONFIG_VERSION, DEFAULT_PRESET, KeyKind, KeySpec};
+use rsb_core::config::{BAR_SPECS, BUILTIN_PRESETS, CONFIG_VERSION, DEFAULT_PRESET, KeyKind, KeySpec, WIDGET_KEYS};
 use serde_json::{Value, json};
 
 /// Most refs a zone list may be set to.
@@ -93,6 +93,16 @@ pub fn schema_of(specs: &[KeySpec], defaults: &BarDefaults) -> Value {
             }));
         }
     }
+    for k in WIDGET_KEYS {
+        let mut row = json!({
+            "key": format!("widget.{}.{}", k.widget, k.option), "file": "bar.toml", "type": "bool",
+            "label": k.label, "help": k.help, "default": k.default.to_json(),
+        });
+        if let KeyKind::Int { lo, hi } = k.kind {
+            (row["type"], row["min"], row["max"]) = (json!("int"), json!(lo), json!(hi));
+        }
+        keys.push(row);
+    }
     keys.push(json!({
         "key": "color.accent", "file": "style.css", "type": "color", "schemes": ["dark", "light"],
         "label": "Accent", "help": "The highlight colour; every shade of it is worked out so text stays readable",
@@ -147,6 +157,8 @@ pub(crate) mod tests {
                 "bar.*.left",
                 "bar.*.center",
                 "bar.*.right",
+                "widget.workspaces.icons",
+                "widget.workspaces.hide_empty",
                 "color.accent"
             ]
         );
@@ -179,6 +191,7 @@ pub(crate) mod tests {
             &BarDefaults { position: "top".into(), height: 36, floating: false, ..BarDefaults::default() },
         );
         let keys: Vec<&str> = v["keys"].as_array().unwrap().iter().map(|k| k["key"].as_str().unwrap()).collect();
-        assert_eq!(keys, ["preset", "bar.*.height", "color.accent"]);
+        let options = ["widget.workspaces.icons", "widget.workspaces.hide_empty"];
+        assert_eq!(keys, ["preset", "bar.*.height", options[0], options[1], "color.accent"]);
     }
 }

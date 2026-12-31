@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Keys and values a change may name. Everything a caller sends is checked
 //! here, and what is written into a file is rendered from the checked value,
 //! never copied from the input: a quote, a bracket, a line break or a
@@ -6,7 +7,8 @@
 use serde_json::Value;
 
 use crate::config::{
-    BAR_KEYS, BAR_SPECS, BUILTIN_PRESETS, KeyKind, WidgetRef, bar_spec, is_user_preset_name, is_valid_bar_name,
+    BAR_KEYS, BAR_SPECS, BUILTIN_PRESETS, KeyKind, WIDGET_KEYS, WidgetRef, bar_spec, is_user_preset_name,
+    is_valid_bar_name,
 };
 use crate::contract::{ErrorCode, SettingsError, Zone};
 use crate::suggest;
@@ -47,7 +49,12 @@ impl BarKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Key {
     Preset,
-    Bar { bar: String, key: BarKey },
+    Bar {
+        bar: String,
+        key: BarKey,
+    },
+    /// `widget.<widget>.<option>`: its place in `WIDGET_KEYS`.
+    Option(usize),
     Accent,
 }
 
@@ -81,6 +88,7 @@ pub(crate) fn parse_key(key: &str, bar_names: &[String]) -> Result<Key, Settings
     let editable: Vec<&str> = BAR_SPECS.iter().filter(|s| s.editable).map(|s| s.name).collect();
     let unknown = || {
         let mut all: Vec<String> = vec!["preset".into(), "color.accent".into()];
+        all.extend(WIDGET_KEYS.iter().map(|k| format!("widget.{}.{}", k.widget, k.option)));
         for b in bar_names {
             all.extend(editable.iter().map(|k| format!("bar.{b}.{k}")));
         }
@@ -91,6 +99,15 @@ pub(crate) fn parse_key(key: &str, bar_names: &[String]) -> Result<Key, Settings
     match parts.as_slice() {
         ["preset"] => Ok(Key::Preset),
         ["color", "accent"] => Ok(Key::Accent),
+        ["widget", widget, option] => {
+            if let Some(i) = WIDGET_KEYS.iter().position(|k| (k.widget, k.option) == (*widget, *option)) {
+                return Ok(Key::Option(i));
+            }
+            Err(SettingsError::new(ErrorCode::FileOnly, format!("{} is changed in bar.toml only", shown(key)))
+                .with_next(format!(
+                    "add the option under [widget.{widget}] in bar.toml; rsb settings widgets lists them"
+                )))
+        }
         ["color", other] if is_valid_bar_name(other) => Err(SettingsError::new(
             ErrorCode::FileOnly,
             format!("'color.{other}' is changed in style.css only; only color.accent is changed here"),
@@ -190,6 +207,17 @@ pub(crate) fn height(key: &str, v: &Value) -> Result<u32, SettingsError> {
 
 pub(crate) fn floating(key: &str, v: &Value) -> Result<bool, SettingsError> {
     v.as_bool().ok_or_else(|| bad(format!("'{key}' must be true or false")))
+}
+
+/// The value of `WIDGET_KEYS[at]`, as TOML and as the config reads it.
+pub(crate) fn option(key: &str, at: usize, v: &Value) -> Result<crate::value::Value, SettingsError> {
+    match WIDGET_KEYS[at].kind {
+        KeyKind::Int { lo, hi } => match v.as_i64() {
+            Some(n) if (lo..=hi).contains(&n) => Ok(crate::value::Value::Int(n)),
+            _ => Err(bad(format!("'{key}' must be a whole number from {lo} to {hi}"))),
+        },
+        _ => floating(key, v).map(crate::value::Value::Bool),
+    }
 }
 
 /// One widget ref as a change writes it. The parser's own wording is shown

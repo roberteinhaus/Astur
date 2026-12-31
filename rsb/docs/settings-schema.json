@@ -102,6 +102,24 @@
       "type": "zone"
     },
     {
+      "default": 0,
+      "file": "bar.toml",
+      "help": "How many programs a workspace shows as icons, 0 for none",
+      "key": "widget.workspaces.icons",
+      "label": "Program icons",
+      "max": 10,
+      "min": 0,
+      "type": "int"
+    },
+    {
+      "default": false,
+      "file": "bar.toml",
+      "help": "Show only workspaces with windows, and the one you are on",
+      "key": "widget.workspaces.hide_empty",
+      "label": "Hide empty workspaces",
+      "type": "bool"
+    },
+    {
       "file": "style.css",
       "help": "The highlight colour; every shade of it is worked out so text stays readable",
       "key": "color.accent",

@@ -139,6 +139,7 @@ in between is kept):
 rsb settings get
 rsb settings set preset glass
 rsb settings set color.accent #e5a50a
+rsb settings set widget.workspaces.icons 6
 rsb settings move clock main.right:0
 rsb settings undo
 ```

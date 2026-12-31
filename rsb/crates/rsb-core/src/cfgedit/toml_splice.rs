@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Edits of `bar.toml` as byte splices. The file is parsed with the spans the
 //! TOML parser reports; a change is a value span replaced, a line inserted or
 //! removed, or one item of an array added or taken out. Nothing else is
@@ -51,10 +52,10 @@ pub(crate) struct Entry {
     pub items: Vec<Item>,
 }
 
-/// One `[[bar]]` table.
+/// One `[[bar]]` or `[widget.<ref>]` table.
 #[derive(Clone, Debug)]
 pub(crate) struct BarTable {
-    /// Offset of the `[[`.
+    /// Offset of the header.
     pub header: usize,
     pub entries: Vec<Entry>,
     /// A key written with dots, or a sub-table, lives inside this table.
@@ -86,6 +87,8 @@ pub(crate) struct Info {
     /// Root-level `key = value` entries (tables are not listed).
     pub root: Vec<Entry>,
     pub bars: Bars,
+    /// The `[widget.<ref>]` tables, by ref.
+    pub widgets: Vec<(String, BarTable)>,
     /// Offset of the first byte of every live table header line.
     pub headers: Vec<usize>,
 }
@@ -100,6 +103,10 @@ impl Info {
             Bars::Tables(t) => t,
             _ => &[],
         }
+    }
+
+    pub(crate) fn widget(&self, name: &str) -> Option<&BarTable> {
+        self.widgets.iter().find(|w| w.0 == name).map(|w| &w.1)
     }
 
     /// The first live header after `pos`, or the end of the text.
@@ -172,6 +179,12 @@ fn value_ranges(text: &str, table: &DeTable<'_>, out: &mut Vec<Range<usize>>) {
     }
 }
 
+fn table_of(header: usize, t: &DeTable<'_>) -> BarTable {
+    let mut entries: Vec<Entry> = t.iter().map(|(k, v)| entry_of(k.get_ref().as_ref(), k.span(), v)).collect();
+    entries.sort_by_key(|e| e.key_start);
+    BarTable { header, has_subtable: entries.iter().any(|e| e.kind == Kind::Table), entries }
+}
+
 /// Parses `text` (no byte order mark). A syntax error is `file_broken` with
 /// the line and column.
 pub(crate) fn parse(text: &str) -> Result<Info, SettingsError> {
@@ -188,6 +201,7 @@ pub(crate) fn parse(text: &str) -> Result<Info, SettingsError> {
     let root_table = table.get_ref();
     let mut root = Vec::new();
     let mut bars = Bars::Absent;
+    let mut widgets = Vec::new();
     for (k, v) in root_table.iter() {
         let key = k.get_ref().as_ref();
         match (key, v.get_ref()) {
@@ -199,16 +213,7 @@ pub(crate) fn parse(text: &str) -> Result<Info, SettingsError> {
                         let mut tables = Vec::new();
                         for e in a.iter() {
                             if let DeValue::Table(t) = e.get_ref() {
-                                let mut entries: Vec<Entry> = Vec::new();
-                                let mut sub = false;
-                                for (ek, ev) in t.iter() {
-                                    if matches!(ev.get_ref(), DeValue::Table(_)) {
-                                        sub = true;
-                                    }
-                                    entries.push(entry_of(ek.get_ref().as_ref(), ek.span(), ev));
-                                }
-                                entries.sort_by_key(|e| e.key_start);
-                                tables.push(BarTable { header: e.span().start, entries, has_subtable: sub });
+                                tables.push(table_of(e.span().start, t));
                             }
                         }
                         tables.sort_by_key(|t| t.header);
@@ -225,6 +230,13 @@ pub(crate) fn parse(text: &str) -> Result<Info, SettingsError> {
             }
             ("bar", _) => {
                 bars = Bars::Unsupported { at: v.span().start, why: "'bar' is not a list of [[bar]] tables" };
+            }
+            ("widget", DeValue::Table(all)) => {
+                for (name, w) in all.iter() {
+                    if let DeValue::Table(t) = w.get_ref() {
+                        widgets.push((name.get_ref().to_string(), table_of(w.span().start, t)));
+                    }
+                }
             }
             (_, DeValue::Table(_)) => {}
             _ => root.push(entry_of(key, k.span(), v)),
@@ -245,7 +257,7 @@ pub(crate) fn parse(text: &str) -> Result<Info, SettingsError> {
         }
         at = end;
     }
-    Ok(Info { root, bars, headers })
+    Ok(Info { root, bars, widgets, headers })
 }
 
 /// A refusal that names the line: `bar.toml:12: <why>`.
@@ -404,6 +416,30 @@ pub(crate) fn set_root(text: &str, info: &Info, key: &str, value: &str) -> Resul
     let line = format!("{key} = {value}");
     let at = info.root_entry("config_version").map_or(0, |e| line_end_incl(text, e.val_end));
     Ok(KeyEdit { splices: vec![new_line(text, at, "", &line)], example_line: None })
+}
+
+/// Sets `key` in the `[widget.<name>]` table, a new one at the end of the file
+/// when there is none.
+pub(crate) fn set_widget_key(
+    text: &str,
+    info: &Info,
+    name: &str,
+    key: &str,
+    value: &str,
+) -> Result<KeyEdit, SettingsError> {
+    let Some(table) = info.widget(name) else {
+        let eol = eol_of(text);
+        let blank = if text.trim().is_empty() { "" } else { eol };
+        let lead = if ends_with_break(text) { "" } else { eol };
+        let end = text.len();
+        let text = format!("{lead}{blank}[widget.{name}]{eol}{key} = {value}{eol}");
+        return Ok(KeyEdit { splices: vec![Splice { start: end, end, text }], example_line: None });
+    };
+    // `widget.x.y = 1` and `x = { y = 1 }` have no header to write under.
+    if table.entry(key).is_none() && !text[table.header..].starts_with('[') {
+        return Err(unsupported(text, table.header, "options written in one line cannot be added to here"));
+    }
+    set_bar_key(text, info, table, key, value)
 }
 
 /// Sets `key` in a `[[bar]]` table.

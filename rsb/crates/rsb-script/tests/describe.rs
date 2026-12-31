@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Every built-in widget can be described without running it, and says what
 //! a settings page needs to know: a short title, whether it draws anything,
 //! and which popups it opens.
@@ -45,6 +46,16 @@ fn every_built_in_describes_itself_with_an_about_table() {
             assert!(["string", "number", "bool", "table", "any"].contains(&ty), "{name}: {option}");
             assert_eq!(ty == "any", option["default"].is_null(), "{name}: {option}");
         }
+    }
+}
+
+#[test]
+fn the_options_settings_may_change_have_the_defaults_of_the_widget() {
+    for k in rsb_core::config::WIDGET_KEYS {
+        let (name, source) = widgets().into_iter().find(|w| w.0 == k.widget).expect("a built-in widget");
+        let d = describe::widget(&name, &source).unwrap();
+        let option = d["options"].as_array().unwrap().iter().find(|o| o["key"] == k.option).expect("its option");
+        assert_eq!(option["default"], k.default.to_json(), "{name}.{}", k.option);
     }
 }
 

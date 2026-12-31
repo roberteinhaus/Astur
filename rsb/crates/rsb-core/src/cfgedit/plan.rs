@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Turning a request into a plan: every op is checked against the files as
 //! they are, planned as splices one after the other (each against the text
 //! the one before left), and the result is checked again by loading it.
@@ -12,7 +13,7 @@ use super::toml_splice::{self as ts, Bars, Info, KeyEdit};
 use super::validate::{self, BarKey, Key};
 use super::{FilePlan, FileTexts, Plan, PlanContext};
 use crate::color::Color;
-use crate::config::{Config, ConfigSources, Position, WidgetRef, load_config_sourced};
+use crate::config::{Config, ConfigSources, Position, WIDGET_KEYS, WidgetRef, load_config_sourced};
 use crate::contract::{
     AccentSet, ConfigFile, ErrorCode, FileHash, FromRef, KeptKey, Notice, NoticeCode, Op, PresetSwitch, SettingsError,
     Source, Target, Zone, fixes,
@@ -29,16 +30,50 @@ pub type Derive<'a> = &'a dyn Fn(Color, &AccentSurfaces) -> AccentSet;
 enum Norm {
     Preset(String),
     UnsetPreset,
-    Position { bar: String, value: &'static str },
-    Height { bar: String, value: u32 },
-    Floating { bar: String, value: bool },
-    Zone { bar: String, zone: Zone, list: Vec<WidgetRef> },
-    UnsetBar { bar: String, key: BarKey },
+    Position {
+        bar: String,
+        value: &'static str,
+    },
+    Height {
+        bar: String,
+        value: u32,
+    },
+    Floating {
+        bar: String,
+        value: bool,
+    },
+    Zone {
+        bar: String,
+        zone: Zone,
+        list: Vec<WidgetRef>,
+    },
+    UnsetBar {
+        bar: String,
+        key: BarKey,
+    },
+    /// `WIDGET_KEYS[at]`.
+    Option {
+        at: usize,
+        value: crate::value::Value,
+    },
+    UnsetOption {
+        at: usize,
+    },
     Accent(String),
     UnsetAccent,
-    Move { widget: WidgetRef, from: Option<FromSel>, to: To },
-    Add { widget: WidgetRef, to: To },
-    Remove { widget: WidgetRef, from: Option<FromSel> },
+    Move {
+        widget: WidgetRef,
+        from: Option<FromSel>,
+        to: To,
+    },
+    Add {
+        widget: WidgetRef,
+        to: To,
+    },
+    Remove {
+        widget: WidgetRef,
+        from: Option<FromSel>,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +180,8 @@ struct Run<'a> {
     css_what: Vec<String>,
     now_yours: Vec<(String, Zone)>,
     intents: BTreeMap<(usize, &'static str), Intent>,
+    /// What each changed widget option must read as; None: not from the user.
+    options: BTreeMap<usize, Option<crate::value::Value>>,
     accent: Option<AccentSet>,
     accent_set: bool,
     preset_changed: bool,
@@ -632,6 +669,39 @@ impl<'a> Run<'a> {
                     self.change_zone(didx, to.zone, dest)?;
                 }
             }
+            Norm::Option { at, value } => {
+                let (k, eff) = (&WIDGET_KEYS[*at], self.eff()?);
+                let info = ts::parse(&self.bar.text)?;
+                let edit = ts::set_widget_key(&self.bar.text, &info, k.widget, k.option, &option_text(value))?;
+                self.bar.apply(&edit.splices);
+                self.live_notice(&edit);
+                let old = option_text(&eff.src.options[*at].value);
+                self.bar_what.push(format!("{}: {} {old} -> {}", k.widget, k.option, option_text(value)));
+                self.options.insert(*at, Some(value.clone()));
+            }
+            Norm::UnsetOption { at } => {
+                let (k, eff) = (&WIDGET_KEYS[*at], self.eff()?);
+                let info = ts::parse(&self.bar.text)?;
+                if let Some(e) = info.widget(k.widget).and_then(|t| t.entry(k.option)) {
+                    if !super::text::only_blanks(
+                        &self.bar.text,
+                        super::text::line_start(&self.bar.text, e.key_start),
+                        e.key_start,
+                    ) {
+                        return Err(ts::unsupported(
+                            &self.bar.text,
+                            e.key_start,
+                            "options written in one line cannot be removed here",
+                        ));
+                    }
+                    let s = ts::unset_entry(&self.bar.text, e);
+                    self.bar.apply(&[s]);
+                    let text = |e: &Eff| option_text(&e.src.options[*at].value);
+                    let after = self.eff()?;
+                    self.bar_what.push(format!("{}: {} {} -> {}", k.widget, k.option, text(&eff), text(&after)));
+                    self.options.insert(*at, None);
+                }
+            }
             Norm::Accent(hex) => {
                 let color = Color::parse(hex).map_err(|_| internal("a checked colour does not parse"))?;
                 let set = (self.derive)(color, self.ctx.surfaces);
@@ -720,6 +790,19 @@ fn zone_field(zone: Zone) -> &'static str {
         Zone::Center => "center",
         Zone::Right => "right",
     }
+}
+
+/// A checked option value as TOML writes it.
+fn option_text(v: &crate::value::Value) -> String {
+    match v {
+        crate::value::Value::Int(n) => n.to_string(),
+        crate::value::Value::Bool(b) => b.to_string(),
+        _ => "a value of another type".into(),
+    }
+}
+
+fn option_key(at: usize) -> String {
+    format!("widget.{}.{}", WIDGET_KEYS[at].widget, WIDGET_KEYS[at].option)
 }
 
 fn bar_key_field(key: BarKey) -> &'static str {
@@ -814,6 +897,7 @@ fn norm_op(op: &Op, bar_names: &[String], ctx: &PlanContext<'_>) -> Result<Norm,
         Op::Set { key, value } => match validate::parse_key(key, bar_names)? {
             Key::Preset => Ok(Norm::Preset(validate::preset(key, value, &|n| (ctx.preset_toml)(n).is_some())?)),
             Key::Accent => Ok(Norm::Accent(validate::accent(key, value)?)),
+            Key::Option(at) => Ok(Norm::Option { at, value: validate::option(key, at, value)? }),
             Key::Bar { bar, key: BarKey::Position } => {
                 Ok(Norm::Position { bar, value: validate::position(key, value)? })
             }
@@ -828,6 +912,7 @@ fn norm_op(op: &Op, bar_names: &[String], ctx: &PlanContext<'_>) -> Result<Norm,
         Op::Unset { key } => match validate::parse_key(key, bar_names)? {
             Key::Preset => Ok(Norm::UnsetPreset),
             Key::Accent => Ok(Norm::UnsetAccent),
+            Key::Option(at) => Ok(Norm::UnsetOption { at }),
             Key::Bar { bar, key } => Ok(Norm::UnsetBar { bar, key }),
         },
         Op::Move { widget, from, to } => {
@@ -867,6 +952,8 @@ fn norm_to_op(n: &Norm) -> Op {
         Norm::UnsetBar { bar, key } => Op::Unset { key: format!("bar.{bar}.{}", key.name()) },
         Norm::Accent(hex) => Op::Set { key: "color.accent".into(), value: json!(hex) },
         Norm::UnsetAccent => Op::Unset { key: "color.accent".into() },
+        Norm::Option { at, value } => Op::Set { key: option_key(*at), value: value.to_json() },
+        Norm::UnsetOption { at } => Op::Unset { key: option_key(*at) },
         Norm::Move { widget, from: f, to } => Op::Move { widget: widget.to_string(), from: from(f), to: target(to) },
         Norm::Add { widget, to } => Op::Add { widget: widget.to_string(), to: target(to) },
         Norm::Remove { widget, from: f } => Op::Remove { widget: widget.to_string(), from: from(f) },
@@ -930,6 +1017,7 @@ pub(crate) fn plan(
         css_what: Vec::new(),
         now_yours: Vec::new(),
         intents: BTreeMap::new(),
+        options: BTreeMap::new(),
         accent: None,
         accent_set: false,
         preset_changed: false,
@@ -1164,11 +1252,32 @@ fn verify_bar(before: &Eff, after: &Eff, run: &Run<'_>) -> Result<(), SettingsEr
                 .map(|(k, v)| (k.clone(), v.values.iter().map(|(k, s)| (k.clone(), s.value.clone())).collect()))
                 .collect()
         };
-        if opts(before) != opts(after) {
+        // All but the ones this change is about, which are checked below.
+        let others = |e: &Eff| {
+            let mut all = opts(e);
+            for k in run.options.keys().map(|at| &WIDGET_KEYS[*at]) {
+                if let Some(w) = all.get_mut(k.widget) {
+                    w.remove(k.option);
+                }
+            }
+            all.retain(|_, w: &mut BTreeMap<_, _>| !w.is_empty());
+            all
+        };
+        if others(before) != others(after) {
             return Err(internal("widget options changed"));
         }
         if before.cfg.preset != after.cfg.preset {
             return Err(internal("the preset changed"));
+        }
+    }
+    for (at, want) in &run.options {
+        let now = &after.src.options[*at];
+        let ok = match want {
+            Some(v) => now.source == Source::User && &now.value == v,
+            None => now.source != Source::User,
+        };
+        if !ok {
+            return Err(internal(&format!("{} is not what was meant", option_key(*at))));
         }
     }
     if let Some(p) = &run.preset_expect
