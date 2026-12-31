@@ -91,10 +91,14 @@ Before submitting, run the same checks as [GitHub Actions](https://github.com/Pa
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo build --release --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --workspace --locked
 ```
+
+From the repository root, `.\.github\check-versions.ps1` checks the three
+packages, RSB and the installer. Pass `-Tag vX.Y.Z` to check a planned release
+tag as well. The release workflow checks the exact tag before building.
 
 If you changed anything in `rsb/`, run the same four commands from `rsb/` too. Both test suites must pass.
 

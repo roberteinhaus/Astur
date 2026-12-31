@@ -14,7 +14,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check release tag and package versions
+        run: .\.github\check-versions.ps1 -Tag $env:GITHUB_REF_NAME
 
       # Pinned (ci.yml pins the same, so CI tests this compiler) and through the
       # runner's own rustup: no third-party action in a job holding a write
@@ -70,7 +75,7 @@ jobs:
                    "- ``THIRD_PARTY_NOTICES.md`` - licences of the code and fonts inside the exes.`n`n" +
                    "See the release commit for the full changelog."
           $ghArgs = @('release','create',$env:GITHUB_REF_NAME) + $files +
-                    @('--title',"Astur $env:GITHUB_REF_NAME",'--notes',$notes)
+                    @('--verify-tag','--title',"Astur $env:GITHUB_REF_NAME",'--notes',$notes)
           # Hyphenated semver tags (v2.0.0-alpha.1, -beta, -rc) publish as pre-releases.
           if ($env:GITHUB_REF_NAME -match '-') { $ghArgs += '--prerelease' }
           gh @ghArgs
