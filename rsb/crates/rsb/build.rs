@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Embeds every file under `assets/` (built-in widgets, presets, themes and
 //! first-run templates) so the binary needs nothing next to it, and compiles
 //! rsb.rc (icon and version info) into rsb.exe.
@@ -23,6 +24,11 @@ fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, PathBuf)>) {
 }
 
 fn main() {
+    // DLLs from System32 only: Windows looks beside the exe first for most of
+    // them, so one planted next to a portable exe (Downloads) would load.
+    if std::env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|env| env == "msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest dir"));
     let assets = manifest.join("..").join("..").join("assets");
     println!("cargo:rerun-if-changed={}", assets.display());

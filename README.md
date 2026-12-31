@@ -50,6 +50,9 @@ Download from the [latest release](https://github.com/roberteinhaus/Astur/releas
   own bar. To start it when you sign in, set `auto_launch = true` in `astur.conf`
   (not while it runs as administrator).
 
+To check a download, compare what `Get-FileHash <file>` shows in PowerShell with
+the release's `SHA256SUMS.txt`.
+
 Quit: right-click the tray icon > **Quit**, or Alt+Shift+Space > **Setup** >
 **Quit Astur**.
 

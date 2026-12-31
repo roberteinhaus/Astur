@@ -1,0 +1,6 @@
+# Added by Robert Einhaus in 2026 (fork of Page011/Astur).
+# The Visual C++ runtime goes into the exes: Windows does not come with it, and
+# neither the installer nor a portable exe brings it. Holds for rsb/ too (cargo
+# reads the parent folders). A RUSTFLAGS variable replaces this: repeat it there.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
