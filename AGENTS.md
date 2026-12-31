@@ -26,7 +26,9 @@ no required config. Core hooks:
   layout is exposed through `yasb.rs` (`query monitors`, pipe `layouts`).
   Layout is per workspace (`Manager::layout`: runtime switch, else
   `workspace_layouts`, else the monitor's `monitor_layouts` / `layout`).
-- **Up to 20 virtual workspaces** (`MAX_WORKSPACES`), shared or per-monitor.
+- **Up to 20 virtual workspaces** (`MAX_WORKSPACES`), shared or per-monitor. The
+  key of the workspace you are on goes back (`workspace_back_and_forth`,
+  `Manager::or_back`); IPC `switch` / `move` never do (`Cmd::GoTo` / `SendTo`).
 - **Per-monitor status bar** (workspace pills, title, clock, CPU/RAM/battery,
   keyboard language, disk, uptime, custom command text, music buttons, logo;
   palettes, strip/floating/islands/pills shapes, anti-aliased shapes on a

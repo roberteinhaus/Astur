@@ -140,6 +140,8 @@ pub struct Config {
     pub media_enabled: bool,
     pub ipc_enabled: bool,
     pub ipc_pipe: String,
+    /// A workspace key pressed on its own workspace goes back to the one before.
+    pub workspace_back_and_forth: bool,
     /// GlazeWM-compatible workspace API for YASB, bound to IPv4 loopback only.
     pub yasb_enabled: bool,
     pub yasb_port: u16,
@@ -1233,6 +1235,7 @@ impl Config {
             master_ratio: 0.55,
             workspaces: 10,
             workspace_keys: parse_keys("1 2 3 4 5 6 7 8 9 0"),
+            workspace_back_and_forth: true,
             workspace_names: vec![
                 "Web".into(),
                 "Code".into(),
@@ -1697,6 +1700,11 @@ workspaces = 10
 #   workspace_keys = Q E Y U I O
 # keys
 workspace_keys = 1 2 3 4 5 6 7 8 9 0
+# The key of the workspace you are on goes back to the one you came from: on
+# workspace 1, Alt+2 goes to 2 and Alt+2 again returns to 1. With Shift the
+# focused window comes along. Also for extra_hotkeys switch_workspace and
+# move_to_workspace; IPC `switch N` and `move N` always mean N.  bool
+workspace_back_and_forth = true
 # Optional display labels. Missing positions fall back to workspace number.
 # list; quote-free names should not contain commas.
 workspace_names = Web, Code, Chat, Files, Media
@@ -3285,6 +3293,7 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                     c.workspaces = n.clamp(1, MAX_WORKSPACES);
                 }
             }
+            "workspace_back_and_forth" => c.workspace_back_and_forth = parse_bool(v),
             "workspace_keys" => {
                 let keys = parse_keys(v);
                 if !keys.is_empty() {
@@ -4034,6 +4043,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
         master_ratio,
         workspaces,
         workspace_keys,
+        workspace_back_and_forth,
         workspace_names,
         workspace_icons,
         layout,
@@ -4280,6 +4290,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
     // Read where used: hooks and hotkeys (apply_hook_config), popups and the
     // launcher (UI_CFG / apply_theme), manager commands (mgr.cfg), workers.
     diff!(live: start_tiled, workspace_keys, terminal, browser, cursor_follows_focus);
+    diff!(live: workspace_back_and_forth);
     diff!(live: focus_follows_mouse, theme, acrylic);
     diff!(live: popup_font_name, popup_font_size, popup_font_weight, popup_radius);
     diff!(live: popup_border_width, popup_opacity, popup_bg, popup_fg, popup_muted);

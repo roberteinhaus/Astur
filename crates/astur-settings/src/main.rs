@@ -1846,6 +1846,17 @@ impl App {
             ],
         );
         c.per_monitor = mode == "per_monitor";
+        toggle(
+            ui,
+            f,
+            (
+                "Same shortcut goes back",
+                "Pressing the shortcut of the workspace you are on returns to the one you came from. With Shift the active window comes along.",
+                "workspace_back_and_forth",
+            ),
+            &mut c.workspace_back_and_forth,
+            d.workspace_back_and_forth,
+        );
         let keys = (compile_keys(c).issues, held(c));
         let defs = (dm.rows.ws.as_slice(), d.workspaces);
         let keys = (keys.0.as_slice(), keys.1.as_str());
@@ -6819,6 +6830,7 @@ fn conf_pairs(c: &Config) -> (Pairs, Pairs) {
         ),
         ("workspaces", c.workspaces.to_string()),
         ("workspace_keys", ws_keys.join(" ")),
+        ("workspace_back_and_forth", b(c.workspace_back_and_forth)),
         ("workspace_names", c.workspace_names.join(", ")),
         ("workspace_icons", c.workspace_icons.join(", ")),
         ("workspace_wallpapers", slots(&c.workspace_wallpapers)),
