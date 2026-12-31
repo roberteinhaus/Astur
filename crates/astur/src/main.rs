@@ -1551,6 +1551,7 @@ fn bind_cmd(action: config::Action, arg: u16) -> Option<Cmd> {
         A::ToggleTiling => Cmd::ToggleTiling,
         A::ToggleTabbed => Cmd::ToggleTabbed,
         A::ToggleFloat => Cmd::ToggleFloat,
+        A::ToggleFullscreen => Cmd::ToggleFullscreen,
         A::CloseWindow => Cmd::CloseFocused,
         A::CycleWidth => Cmd::CycleWidth,
         A::CycleHeight => Cmd::CycleHeight,
@@ -2713,6 +2714,8 @@ enum Cmd {
     SendTo(usize),
     ToggleTiling,
     ToggleFloat,
+    /// The focused window over the whole workspace, and back.
+    ToggleFullscreen,
     CloseFocused,
     /// This window was minimized or restored: re-tile its own monitor, if it
     /// is tiled there (`retile_for_target`, resolved when processed).
@@ -2822,6 +2825,7 @@ impl Cmd {
             Cmd::SendTo(_) => "SendTo",
             Cmd::ToggleTiling => "ToggleTiling",
             Cmd::ToggleFloat => "ToggleFloat",
+            Cmd::ToggleFullscreen => "ToggleFullscreen",
             Cmd::CloseFocused => "CloseFocused",
             Cmd::RetileFor(_) => "RetileFor",
             Cmd::RefreshMonitors => "RefreshMonitors",
@@ -4216,6 +4220,9 @@ struct Workspace {
     windows: Vec<isize>,  // all managed windows in this workspace (tiled order)
     floating: Vec<isize>, // subset of `windows` excluded from tiling
     focused: isize,       // last-focused window handle (0 = none)
+    // Shown over the whole workspace (Cmd::ToggleFullscreen, 0 = none). It keeps
+    // its place in the layout, or its spot when it floats, for when that ends.
+    fullscreen: isize,
     // Per-split size ratios for the dwindle layout (index = split level, i.e.
     // tiled-window index). Each is the fraction the window at that level takes of
     // its split; missing/extra entries default to 0.5. Edited by resizing.
@@ -4235,10 +4242,20 @@ impl Workspace {
             windows: Vec::new(),
             floating: Vec::new(),
             focused: 0,
+            fullscreen: 0,
             splits: Vec::new(),
             strip: Strip::default(),
             layout: None,
         }
+    }
+
+    /// Another window than the fullscreen one has the focus, or it is gone: the
+    /// focus must never be under it. A floating window (a dialog) comes on top.
+    fn fullscreen_is_over(&self) -> bool {
+        let h = self.fullscreen;
+        h != 0
+            && (!self.windows.contains(&h)
+                || (self.focused != h && !self.floating.contains(&self.focused)))
     }
 
     /// The windows of `other`, a workspace that has no place of its own any
@@ -5099,6 +5116,10 @@ struct Manager {
     /// minimised by itself.
     minimized: Vec<(isize, Instant)>,
     unplugged: Option<(Instant, Vec<isize>)>,
+    /// Where a window that now is tiled, or fullscreen, was when it last
+    /// floated: its window rect and that monitor's work area. It floats there
+    /// again. Pruned on destroy, not persisted.
+    float_spots: HashMap<isize, (RECT, RECT)>,
     // HMONITOR a launched terminal/browser should land on (the cursor's monitor at
     // launch time); consumed by the next Add. 0 = none.
     pending_launch_mon: isize,
@@ -5127,6 +5148,7 @@ impl Manager {
             recent: Vec::new(),
             minimized: Vec::new(),
             unplugged: None,
+            float_spots: HashMap::new(),
             pending_launch_mon: 0,
             natural: HashMap::new(),
             hidden_width: HashMap::new(),
@@ -5406,6 +5428,12 @@ impl Manager {
         ws.map_or(local, |w| w.number)
     }
 
+    /// Does Astur leave `h` where it is on workspace (`mi`, `wi`): it floats, or
+    /// everything there does?
+    fn is_untiled(&self, mi: usize, wi: usize, h: isize) -> bool {
+        self.monitors[mi].workspaces[wi].floating.contains(&h) || self.layout(mi, wi) == "floating"
+    }
+
     /// Locate a tracked window as (monitor index, workspace index).
     ///
     /// O(1) via the INDEX snapshot (rebuilt by sync_managed after every command);
@@ -5467,6 +5495,9 @@ impl Manager {
         };
         ws.windows.retain(|&x| x != h);
         ws.floating.retain(|&x| x != h);
+        if ws.fullscreen == h {
+            ws.fullscreen = 0;
+        }
         ws.strip.forget(h);
         if ws.focused == h {
             ws.focused = 0; // gone, so focus_target picks a window that is left
@@ -6998,6 +7029,7 @@ unsafe fn ipc_dispatch(line: &str) -> String {
         "focus_prev" => push_cmd(Cmd::FocusDir(-1)),
         "toggle_tiling" => push_cmd(Cmd::ToggleTiling),
         "toggle_float" => push_cmd(Cmd::ToggleFloat),
+        "toggle_fullscreen" => push_cmd(Cmd::ToggleFullscreen),
         "close" => push_cmd(Cmd::CloseFocused),
         "promote_master" => push_cmd(Cmd::PromoteMaster),
         // A name, `next` or `previous`: the active workspace's (#28).
@@ -7040,7 +7072,7 @@ unsafe fn ipc_dispatch(line: &str) -> String {
             );
         }
         "help" => {
-            return "ok switch move focus_next focus_prev toggle_tiling toggle_float close promote_master layout scratchpad terminal browser launcher system_menu reload launch status layouts focus_column_left focus_column_right move_column_left move_column_right cycle_width cycle_height center_column consume_left consume_right toggle_tabbed maximize_column first_column last_column\n".to_string();
+            return "ok switch move focus_next focus_prev toggle_tiling toggle_float toggle_fullscreen close promote_master layout scratchpad terminal browser launcher system_menu reload launch status layouts focus_column_left focus_column_right move_column_left move_column_right cycle_width cycle_height center_column consume_left consume_right toggle_tabbed maximize_column first_column last_column\n".to_string();
         }
         // The scrolling actions, the same list as extra_hotkeys.
         other => match scroll_action(other) {
@@ -7927,10 +7959,17 @@ unsafe fn workspace_layout(mgr: &Manager, mi: usize, wi: usize) -> Vec<(isize, R
     };
     let tiled = tiled_windows(ws);
     let n = tiled.len();
-    if n == 0 {
-        return Vec::new();
-    }
     let (area, outer) = mon.tile_area();
+    // The fullscreen window goes where it would be alone; the others keep
+    // their slots under it. A floating one is placed for that time only.
+    let full = Some(ws.fullscreen)
+        .filter(|&h| {
+            h != 0 && IsWindow(hwnd_from(h)).as_bool() && !IsIconic(hwnd_from(h)).as_bool()
+        })
+        .and_then(|h| Some((h, *monocle_layout(area, 1, outer).first()?)));
+    if n == 0 {
+        return full.into_iter().collect();
+    }
     let inner = mgr.cfg.inner_gap;
     let rects = match mgr.layout(mi, wi) {
         "master" => master_stack(area, n, mgr.cfg.master_ratio, outer, inner),
@@ -7956,9 +7995,126 @@ unsafe fn workspace_layout(mgr: &Manager, mi: usize, wi: usize) -> Vec<(isize, R
         _ => dwindle_layout(area, n, outer, inner, &ws.splits),
     };
     if rects.len() < n {
-        return Vec::new();
+        return full.into_iter().collect();
     }
-    tiled.into_iter().zip(rects).collect()
+    let mut out: Vec<(isize, RECT)> = tiled.into_iter().zip(rects).collect();
+    if let Some((h, r)) = full {
+        match out.iter_mut().find(|t| t.0 == h) {
+            Some(slot) => slot.1 = r,
+            None => out.push((h, r)),
+        }
+    }
+    out
+}
+
+/// Where a window that floated at `r` on a monitor with work area `from` floats
+/// on one with work area `to`: the same spot, or as far from the corner as it
+/// was, all of it on screen.
+fn float_spot(r: RECT, from: RECT, to: RECT) -> RECT {
+    if from == to {
+        return r;
+    }
+    let w = (r.right - r.left).min(to.right - to.left);
+    let h = (r.bottom - r.top).min(to.bottom - to.top);
+    let left = (to.left + r.left - from.left).clamp(to.left, to.right - w);
+    let top = (to.top + r.top - from.top).clamp(to.top, to.bottom - h);
+    RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+/// Remember where floating `h` is (`Manager::float_spots`). Not a maximised or
+/// minimised one: that rect is no spot of its own.
+unsafe fn float_note(mgr: &mut Manager, h: isize) {
+    let hwnd = hwnd_from(h);
+    let mut r = RECT::default();
+    if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() || GetWindowRect(hwnd, &mut r).is_err()
+    {
+        return;
+    }
+    let area = mgr.monitors[monitor_index_for_window(mgr, hwnd)].base_work;
+    mgr.float_spots.insert(h, (r, area));
+}
+
+/// Put `h`, floating on monitor `mi`, back where it last floated, if it did.
+unsafe fn float_restore(mgr: &Manager, mi: usize, h: isize) {
+    if let Some(&(r, from)) = mgr.float_spots.get(&h) {
+        let r = float_spot(r, from, mgr.monitors[mi].base_work);
+        commit_rect(h, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    }
+}
+
+/// End the fullscreen window of workspace (`mi`, `wi`): back to its slot, or to
+/// where it floated. False when there was none.
+unsafe fn end_fullscreen(mgr: &mut Manager, mi: usize, wi: usize) -> bool {
+    let ws = (mgr.monitors.get_mut(mi)).and_then(|m| m.workspaces.get_mut(wi));
+    let Some(h) = ws.map(|ws| std::mem::take(&mut ws.fullscreen)) else {
+        return false;
+    };
+    if h == 0 {
+        return false;
+    }
+    if mgr.is_untiled(mi, wi, h) {
+        float_restore(mgr, mi, h);
+    }
+    if wi == mgr.monitors[mi].active {
+        retile_monitor(mgr, mi);
+    }
+    true
+}
+
+/// Commands that move, size or step between the windows of a layout. They act
+/// on the layout itself, so a fullscreen window goes back into it first.
+fn acts_on_layout(cmd: &Cmd) -> bool {
+    use Cmd::*;
+    matches!(
+        cmd,
+        FocusDir(_)
+            | SwapDir(_)
+            | PromoteMaster
+            | ResizeMaster(_)
+            | MoveToWs(_)
+            | SendTo(_)
+            | ToggleTiling
+            | FocusGeo(_)
+            | MoveGeo(_)
+            | SetLayout(_)
+            | CycleLayout(_)
+            | ScrollFocus(_)
+            | ScrollMove(_)
+            | ScrollWheel { .. }
+            | CycleWidth
+            | CycleHeight
+            | CenterColumn
+            | ConsumeOrExpel(_)
+            | ToggleTabbed
+            | MaximizeColumn
+            | ColumnEdge { .. }
+            | ResizeTile(_)
+    )
+}
+
+/// Put `h` above the other windows without activating it. Z-order only, so
+/// LAST_SENT is untouched.
+unsafe fn raise_window(h: isize) {
+    if IsHungAppWindow(hwnd_from(h)).as_bool() {
+        return;
+    }
+    let _ = SetWindowPos(
+        hwnd_from(h),
+        HWND_TOP,
+        0,
+        0,
+        0,
+        0,
+        foreign_swp_flags(
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+            ASYNC_WINDOW_POS.load(Ordering::Relaxed),
+        ),
+    );
 }
 
 /// The mosaic sizes of `tiled` on monitor `mi`: what workspace_layout lays
@@ -13382,6 +13538,7 @@ unsafe fn run_action(mgr: &mut Manager, action: &str, argument: &str) {
         "grow_master" => Some(Cmd::ResizeMaster(0.05)),
         "toggle_tiling" => Some(Cmd::ToggleTiling),
         "toggle_float" => Some(Cmd::ToggleFloat),
+        "toggle_fullscreen" => Some(Cmd::ToggleFullscreen),
         "close" | "close_window" => Some(Cmd::CloseFocused),
         "terminal" => Some(Cmd::LaunchTerminal),
         "browser" => Some(Cmd::LaunchBrowser),
@@ -13686,6 +13843,10 @@ unsafe fn untrack_window(mgr: &mut Manager, h: isize) {
 }
 
 unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
+    if acts_on_layout(&cmd) {
+        let (mi, a, _) = mgr.focused();
+        end_fullscreen(mgr, mi, a);
+    }
     // A key command on a scrolling monitor acts on the strip instead
     // (plan/scrolling.md "Keys"); every other command and layout falls
     // through to the arms below untouched.
@@ -13890,6 +14051,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             // it, or the re-show would note the shrunk slot as natural.
             mgr.natural.remove(&h);
             mgr.hidden_width.remove(&h);
+            mgr.float_spots.remove(&h);
         }
         Cmd::RemoveHidden(h) => {
             // An app-driven hide (close-to-tray etc.), queued at event time. The
@@ -14408,6 +14570,13 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if h == 0 {
                 return;
             }
+            // Out of fullscreen first; a float is then already on its way back to
+            // the spot remembered, so its rect must not be read now.
+            let was_full = end_fullscreen(mgr, mi, a);
+            let floats = mgr.monitors[mi].workspaces[a].floating.contains(&h);
+            if floats && !was_full {
+                float_note(mgr, h);
+            }
             let ws = &mut mgr.monitors[mi].workspaces[a];
             if let Some(p) = ws.floating.iter().position(|&x| x == h) {
                 ws.floating.remove(p);
@@ -14423,10 +14592,27 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 // A float resized in place and unfloated back into the same
                 // slot morphs to it.
                 slot_forget(h);
+                float_restore(mgr, mi, h);
             }
             // Un-floated, it re-enters the strip at its old slot, which can
             // lie off the view: scroll to it, or it parks while focused.
             ensure_visible(mgr, mi, a);
+            retile_monitor(mgr, mi);
+        }
+        Cmd::ToggleFullscreen => {
+            let (mi, a, h) = mgr.focused();
+            if !mgr.tiling || h == 0 {
+                return;
+            }
+            let was = mgr.monitors[mi].workspaces[a].fullscreen;
+            if end_fullscreen(mgr, mi, a) && was == h {
+                return;
+            }
+            if mgr.is_untiled(mi, a, h) {
+                float_note(mgr, h);
+            }
+            mgr.monitors[mi].workspaces[a].fullscreen = h;
+            raise_window(h);
             retile_monitor(mgr, mi);
         }
         Cmd::CloseFocused => {
@@ -14504,24 +14690,17 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 }
             }
             // Raised (not activated: the click stays swallowed) so it passes
-            // over its neighbours instead of under them. Z-order only, so
-            // LAST_SENT is untouched.
-            if !IsHungAppWindow(hwnd_from(h)).as_bool() {
-                let _ = SetWindowPos(
-                    hwnd_from(h),
-                    HWND_TOP,
-                    0,
-                    0,
-                    0,
-                    0,
-                    foreign_swp_flags(
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING,
-                        ASYNC_WINDOW_POS.load(Ordering::Relaxed),
-                    ),
-                );
-            }
+            // over its neighbours instead of under them.
+            raise_window(h);
         }
         Cmd::DragMoved(h, x, y, r) => {
+            // Dragged away from fullscreen: it goes where it is dropped.
+            if let Some((mi, wi)) = mgr.locate(h) {
+                let full = &mut mgr.monitors[mi].workspaces[wi].fullscreen;
+                if *full == h {
+                    *full = 0;
+                }
+            }
             // Preserve a DPI-driven size change while landing the release point.
             // This is ordered after live samples by the manager's own queue.
             place_drag(DragFrame {
@@ -14667,6 +14846,13 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             focus_window(h);
         }
         Cmd::DragResized(h, rect) => {
+            // The size of a fullscreen window says nothing about its slot.
+            if let Some((mi, wi)) = mgr.locate(h) {
+                if mgr.monitors[mi].workspaces[wi].fullscreen == h {
+                    end_fullscreen(mgr, mi, wi);
+                    return;
+                }
+            }
             // The user (or this drag) just placed it: the rect Astur last
             // sent no longer describes it, so Quit's sliver restore must not
             // pull it back there (tiled windows are re-placed below anyway).
@@ -19164,7 +19350,9 @@ unsafe fn tab_bars_build(mgr: &Manager) -> Vec<TabBarData> {
     for (mi, m) in mgr.monitors.iter().enumerate() {
         // The no-tabs case (nearly always) costs a scan of the column metadata.
         let Some(ws) = m.workspaces.get(m.active).filter(|ws| {
-            config::is_strip(mgr.active_layout(mi)) && ws.strip.cols.values().any(|c| c.tabbed)
+            ws.fullscreen == 0
+                && config::is_strip(mgr.active_layout(mi))
+                && ws.strip.cols.values().any(|c| c.tabbed)
         }) else {
             continue;
         };
@@ -20626,6 +20814,13 @@ fn manager_loop(cfg: Config) {
             }
         }
         let t1 = probe.map(|_| Instant::now());
+        for mi in 0..mgr.monitors.len() {
+            for wi in 0..mgr.monitors[mi].workspaces.len() {
+                if mgr.monitors[mi].workspaces[wi].fullscreen_is_over() {
+                    unsafe { end_fullscreen(&mut mgr, mi, wi) };
+                }
+            }
+        }
         mgr.note_place(place_before);
         strip_after_command(&mut mgr);
         unsafe {
@@ -20717,7 +20912,8 @@ fn strip_after_command(mgr: &mut Manager) {
     // SAFETY: manager thread; visibility and frame reads of tracked windows only.
     unsafe {
         for (mi, m) in mgr.monitors.iter().enumerate() {
-            if !mgr.tiling || !config::is_strip(mgr.active_layout(mi)) {
+            let full = (m.workspaces.get(m.active)).is_some_and(|ws| ws.fullscreen != 0);
+            if !mgr.tiling || full || !config::is_strip(mgr.active_layout(mi)) {
                 continue;
             }
             let ((area, outer, peek), v) = mgr.strip_tile(mi, m.active);
@@ -30324,6 +30520,138 @@ mod tests {
         }
     }
 
+    /// A real window of ours, never shown.
+    fn hidden_window(x: i32, y: i32, w: i32, h: i32) -> isize {
+        let made = unsafe {
+            CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("STATIC"),
+                w!(""),
+                WS_POPUP,
+                x,
+                y,
+                w,
+                h,
+                None,
+                None,
+                None,
+                None,
+            )
+        };
+        made.unwrap().0 as isize
+    }
+
+    #[test]
+    fn a_fullscreen_window_covers_a_layout_that_stays_as_it_was() {
+        let (a, b, f) = (
+            hidden_window(0, 0, 100, 100),
+            hidden_window(0, 0, 100, 100),
+            hidden_window(0, 0, 100, 100),
+        );
+        let mut mgr = test_manager(1, 2);
+        for h in [a, b, f] {
+            add(&mut mgr, 0, 0, h, h == f);
+        }
+        let layout = |mgr: &Manager| unsafe { workspace_layout(mgr, 0, 0) };
+        let (area, outer) = mgr.monitors[0].tile_area();
+        let alone = monocle_layout(area, 1, outer)[0];
+        for name in [
+            "dwindle",
+            "master",
+            "grid",
+            "mosaic",
+            "monocle",
+            "scrolling",
+        ] {
+            mgr.monitors[0].workspaces[0].layout = Some(name);
+            mgr.monitors[0].workspaces[0].fullscreen = 0;
+            let before = layout(&mgr);
+            assert_eq!(before.len(), 2, "{name}");
+            // A tile: only its own rect changes.
+            mgr.monitors[0].workspaces[0].fullscreen = b;
+            assert_eq!(layout(&mgr), [before[0], (b, alone)], "{name}");
+            // A float is placed for that time; the tiles keep theirs.
+            mgr.monitors[0].workspaces[0].fullscreen = f;
+            assert_eq!(layout(&mgr), [before[0], before[1], (f, alone)], "{name}");
+        }
+        mgr.monitors[0].workspaces[0].layout = Some("floating");
+        assert_eq!(layout(&mgr), [(f, alone)]);
+        assert!(mgr.is_untiled(0, 0, a) && mgr.is_untiled(0, 0, f));
+
+        // It ends when another tile has the focus or it leaves, not for a
+        // floating window on top of it.
+        let ws = &mut mgr.monitors[0].workspaces[0];
+        (ws.layout, ws.fullscreen, ws.focused) = (None, b, b);
+        assert!(!ws.fullscreen_is_over());
+        ws.focused = f;
+        assert!(!ws.fullscreen_is_over());
+        ws.focused = a;
+        assert!(ws.fullscreen_is_over());
+        ws.focused = b;
+        assert!(mgr.move_window(b, 0, 1, None));
+        assert_eq!(mgr.monitors[0].workspaces[0].fullscreen, 0);
+        assert_eq!(mgr.monitors[0].workspaces[1].fullscreen, 0);
+        for h in [a, b, f] {
+            unsafe {
+                let _ = DestroyWindow(hwnd_from(h));
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_floats_again_where_it_last_floated() {
+        let h = hidden_window(120, 90, 640, 400);
+        let mut mgr = test_manager(1, 1);
+        add(&mut mgr, 0, 0, h, true);
+        let now = || {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(hwnd_from(h), &mut r) }.unwrap();
+            r
+        };
+        let spot = now();
+        unsafe { float_restore(&mgr, 0, h) };
+        assert_eq!(now(), spot, "nothing remembered yet");
+        unsafe {
+            float_note(&mut mgr, h);
+            commit_rect(h, 8, 8, 900, 700);
+        }
+        assert_ne!(now(), spot);
+        unsafe { float_restore(&mgr, 0, h) };
+        assert_eq!(now(), spot);
+        unsafe { process(&mut mgr, Cmd::Remove(h)) };
+        assert!(
+            mgr.float_spots.is_empty(),
+            "a recycled handle starts afresh"
+        );
+        unsafe {
+            let _ = DestroyWindow(hwnd_from(h));
+        }
+    }
+
+    #[test]
+    fn a_float_spot_moves_to_another_screen_and_stays_on_it() {
+        let rc = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let (big, small) = (rc(0, 0, 2560, 1440), rc(2560, 0, 3840, 720));
+        let r = rc(-20, 100, 780, 700);
+        assert_eq!(
+            float_spot(r, big, big),
+            r,
+            "the same screen: exactly there, even over its edge"
+        );
+        assert_eq!(float_spot(r, big, small), rc(2560, 100, 3360, 700));
+        // Too low and too large for it: on screen, cut to its size.
+        assert_eq!(
+            float_spot(rc(2000, 900, 2500, 1400), big, small),
+            rc(3340, 220, 3840, 720)
+        );
+        assert_eq!(float_spot(rc(0, 0, 2000, 1000), big, small), small);
+    }
+
     /// #27: mosaic tiles each window at its natural size (half the inner
     /// box without one); #28: floating places nothing. Hidden, never-shown
     /// windows of our own: workspace_layout only, nothing is placed.
@@ -32021,7 +32349,11 @@ mod tests {
             return pick(Cmd::Switch(i), Cmd::MoveToWs(i));
         }
         // New in 2.5.0, compiled after the workspace keys.
-        (vk == c.key_cycle_layout).then(|| pick(Cmd::CycleLayout(1), Cmd::CycleLayout(-1)))?
+        if vk == c.key_cycle_layout {
+            return pick(Cmd::CycleLayout(1), Cmd::CycleLayout(-1));
+        }
+        // New in 4.0.0, compiled last.
+        (vk == c.key_toggle_fullscreen).then(|| one(Cmd::ToggleFullscreen))?
     }
 
     #[test]
@@ -32083,9 +32415,11 @@ mod tests {
         assert_eq!(alt_shift(0x48), sig(Cmd::ResizeTile(-0.1)));
         assert_eq!(alt_shift(0x4C), sig(Cmd::ResizeTile(0.1)));
         assert_eq!(alt(0x48), sig(Cmd::ResizeMaster(-0.05)));
-        // Alt+Shift+T no longer toggles tiling.
-        assert_eq!(alt_shift(0x54), sig(Cmd::ToggleTabbed));
-        assert_eq!(alt(0x54), sig(Cmd::ToggleTiling));
+        // T floats and F fills the workspace; tiling and tabs are on G.
+        assert_eq!(alt_shift(0x47), sig(Cmd::ToggleTabbed));
+        assert_eq!(alt(0x47), sig(Cmd::ToggleTiling));
+        assert_eq!(alt(0x54), sig(Cmd::ToggleFloat));
+        assert_eq!(alt(0x46), sig(Cmd::ToggleFullscreen));
         let edge = |last, carry| sig(Cmd::ColumnEdge { last, carry });
         assert_eq!(alt(0x24), edge(false, false));
         assert_eq!(alt_shift(0x23), edge(true, true));

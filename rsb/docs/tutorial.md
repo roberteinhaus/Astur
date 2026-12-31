@@ -1,5 +1,7 @@
 # Make the bar yours, step by step
 
+<!-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur). -->
+
 This makes a preset of your own: a copy of one of ours that you change
 completely, layout, every colour, gap, font and shape, plus a widget you write
 yourself. Save a file and the bar changes at once. A mistake shows on the bar as
@@ -10,13 +12,13 @@ Everything here is in [the authoring guide](authoring.md) in full.
 
 ## 1. Make your own preset
 
-In Astur: **Settings > Status bar**, **Apply** the **Default** card (the steps
-below use Default's files), then **Your own preset > Make my own**. It copies the
+In Astur: **Settings > Status bar**, **Apply** the **Soft** card (the steps
+below use Soft's files), then **Your own preset > Make my own**. It copies the
 preset in use into RSB's folder as `presets\custom.toml` and
 `presets\custom.css`, switches the bar to it (the **Custom** card says *In use*)
 and opens the folder. The bar looks the same: it is an exact copy.
 
-On its own: `rsb eject --preset default`, then `preset = "custom"` in `bar.toml`.
+On its own: `rsb eject --preset soft`, then `preset = "custom"` in `bar.toml`.
 
 | File | What it sets |
 |---|---|
@@ -62,25 +64,25 @@ format = "HH:mm:ss"
 The whole look is in this file. Places to start (find them with Ctrl+F):
 
 - **Colours:** the `@media (prefers-color-scheme: dark)` block at the top sets the
-  dark theme's colours, the `light` block below it the light theme's. `--seg0`
-  to `--seg2` are the three segment shades (each also has a `-hover` and a
-  `-press` shade), `--fg` is the text and `--muted` the quieter text. Try these
-  in the dark block:
+  dark theme's colours, the `light` block below it the light theme's. `--seg`
+  is the capsules, `--raised` the workspace you are on, `--hover` and `--press`
+  what is under the pointer, `--fg` the text and `--muted` the quieter text. Try
+  these in the dark block:
 
   ```css
-  --seg0: #2b2d42;
-  --seg1: #3a3d5c;
-  --seg2: #4a4e74;
+  --seg: #2b2d42;
+  --raised: #3a3d5c;
+  --hover: #34375a;
   --fg: #edf2f4;
   ```
 
-- **Gaps:** in the `bar {` rule, `padding: 10px 7px 0 10px;` is the top, right,
-  bottom and left: the 10 px gap above the segments, and the sides. Try
-  `padding: 4px 40px 4px 40px;`.
-- **Font:** the same rule: change `font-family: "JetBrains Mono", monospace;` to
-  `font-family: "Segoe UI";`, and `font-size: 14px;` to the size you want.
-- **Space between segments:** add `zone#right { gap: 8px; }` at the end.
-- **Accent:** `--accent` is the centre button. An accent picked in Settings
+- **Gaps:** in the `bar {` rule, `padding: 6px 8px 0 8px;` is the top, right,
+  bottom and left: the 6 px gap above the capsules, and the sides. Try
+  `padding: 3px 40px 3px 40px;`.
+- **Font:** the same rule: add `font-family: "JetBrains Mono", monospace;`, and
+  change `font-size: 13px;` to the size you want.
+- **Space between capsules:** `gap: 6px;` in the `zone {` rule.
+- **Accent:** `--accent` is the centre button and the workspace you are on. An accent picked in Settings
   wins over it; to use your own, click the Accent row's reset arrow.
 
 ## 4. Your own widget
@@ -136,7 +138,7 @@ It is a focus timer: `25m` on the bar, a click counts down, another click stops.
 - A function given as a prop (`class`, `text`) re-runs when a value it read
   changes, so the text follows the clock and the click.
 - `item` and `button` are the classes the built-in widgets use, so yours gets the
-  same segment shape and hover.
+  same shape and hover.
 
 Put it on the bar: in `custom.toml`, change the `right` line to
 
@@ -184,7 +186,7 @@ ours too; delete `widgets\clock.luau` to get the built-in back.
 
 ## 6. Yours and ours
 
-- In Settings, **Apply** on the **Default** card gives our bar as shipped (a
+- In Settings, **Apply** on the **Soft** card gives our bar as shipped (a
   built-in widget you changed in step 5 still runs until you delete its copy),
   and on the **Custom** card yours. The Custom card's picture is your bar; it is drawn
   again when you come back to Settings after an edit.

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 mod common;
 
 use std::sync::Arc;
@@ -231,4 +232,20 @@ fn image_nodes_and_nested_clip_bounds_are_consistent() {
     let pop = f.draw.items.iter().rev().find(|i| matches!(i.cmd, DrawCmd::PopClip)).unwrap();
     assert_eq!(push.node, pop.node);
     assert_eq!(push.bounds, pop.bounds);
+}
+
+#[test]
+fn a_gradient_counts_for_contrast_where_it_is_one_colour_behind_the_text() {
+    let measure = |background: &str| {
+        let css = format!(
+            ".b {{ width: 60px; height: 30px; color: #ffffff; font-size: 10px; background: linear-gradient({background}) }}"
+        );
+        let mut s = scene_with(&css, 200, 1.0, Some(classed(boxed(vec![text("7")]), &["b"])), None, None);
+        rsb_core::contrast::of_draw_list(&frame(&mut s, Instant::now()).draw, None)
+    };
+    // A line along the lower edge: the text stands on the black part.
+    let line = measure("to top, #ff0000 10%, #000000 10%").unwrap();
+    assert!(line[0].ratio > 20.0, "{line:?}");
+    // One that changes behind the text has no single answer.
+    assert!(measure("to top, #ff0000, #000000").unwrap_err().contains("gradient"));
 }

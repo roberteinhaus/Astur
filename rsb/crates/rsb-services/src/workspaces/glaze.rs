@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The GlazeWM-compatible WebSocket client (GlazeWM v3, Astur).
 //!
 //! The connection thread never polls: it waits on the socket's event
@@ -26,6 +27,7 @@ use windows::Win32::NetworkManagement::IpHelper::{
 use windows::Win32::Networking::WinSock::{FD_CLOSE, FD_READ, SOCKET, WSAEVENT, WSAEventSelect};
 use windows::Win32::System::Threading::{ResetEvent, WaitForMultipleObjects};
 
+use super::icons::Icons;
 use super::model::from_glaze;
 use super::{Shared, publish_model};
 use crate::win::{Peer, classify_process};
@@ -230,6 +232,7 @@ pub(crate) fn run_session(shared: &Arc<Shared>, out: &Publisher, stop: &crate::w
     }
     log::info!("workspaces: connected to a GlazeWM-compatible server");
 
+    let mut icons = Icons::new(out);
     let mut requery_at: Option<Instant> = None;
     let mut ping_due = Instant::now() + PING_EVERY;
     let mut pong_by: Option<Instant> = None;
@@ -269,7 +272,7 @@ pub(crate) fn run_session(shared: &Arc<Shared>, out: &Publisher, stop: &crate::w
         // Read whatever arrived (cheap when nothing did), until the socket would block.
         loop {
             match link.ws.read() {
-                Ok(Message::Text(t)) => handle_text(t.as_str(), shared, out, &mut requery_at, now),
+                Ok(Message::Text(t)) => handle_text(t.as_str(), shared, out, &mut icons, &mut requery_at, now),
                 Ok(Message::Pong(_)) => {
                     pong_by = None;
                     out.alive();
@@ -321,7 +324,14 @@ fn short_error(e: &tungstenite::Error) -> &'static str {
     }
 }
 
-fn handle_text(text: &str, shared: &Arc<Shared>, out: &Publisher, requery_at: &mut Option<Instant>, now: Instant) {
+fn handle_text(
+    text: &str,
+    shared: &Arc<Shared>,
+    out: &Publisher,
+    icons: &mut Icons,
+    requery_at: &mut Option<Instant>,
+    now: Instant,
+) {
     let Ok(json) = serde_json::from_str::<Json>(text) else {
         log::debug!("workspaces: a message that is not JSON was ignored");
         return;
@@ -342,7 +352,9 @@ fn handle_text(text: &str, shared: &Arc<Shared>, out: &Publisher, requery_at: &m
             } else if command == QUERY
                 && let Some(data) = json.get("data")
             {
-                publish_model(shared, out, from_glaze(data), ServiceStatus::Ok);
+                let mut model = from_glaze(data);
+                icons.fill(&mut model);
+                publish_model(shared, out, model, ServiceStatus::Ok);
             }
         }
         // Astur's events carry no data and GlazeWM's carry deltas we do not read: re-query either way.

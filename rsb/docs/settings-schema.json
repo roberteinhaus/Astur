@@ -15,13 +15,14 @@
   ],
   "keys": [
     {
-      "default": "default",
+      "default": "soft",
       "file": "bar.toml",
       "help": "The look and the layout the bar starts from",
       "key": "preset",
       "label": "Preset",
       "type": "choice",
       "values": [
+        "soft",
         "default",
         "fluent",
         "astur-classic",
@@ -41,7 +42,7 @@
       ]
     },
     {
-      "default": 36,
+      "default": 34,
       "file": "bar.toml",
       "help": "How tall the bar is",
       "key": "bar.*.height",
@@ -73,10 +74,8 @@
     },
     {
       "default": [
-        "memory",
-        "cpu",
-        "dashboard",
         "clock",
+        "dashboard",
         "date"
       ],
       "file": "bar.toml",
@@ -88,9 +87,11 @@
     },
     {
       "default": [
-        "status",
+        "cpu",
+        "memory",
+        "volume",
+        "network",
         "battery",
-        "tray",
         "power"
       ],
       "file": "bar.toml",

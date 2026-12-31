@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The `[about]` table of each shipped preset: it reads, every name in it is
 //! defined by the preset's own sheet in each scheme it lists, the measured
 //! contrast of the shipped colours holds, and any accent a person sets keeps
@@ -10,12 +11,13 @@ use rsb_core::preset::{About, Scheme, parse_about};
 
 const BASE: &str = include_str!("../../../assets/themes/base.css");
 
-const PRESETS: [(&str, &str, &str); 4] = [
+const PRESETS: [(&str, &str, &str); 5] = [
     (
         "default",
         include_str!("../../../assets/presets/default.toml"),
         include_str!("../../../assets/presets/default.css"),
     ),
+    ("soft", include_str!("../../../assets/presets/soft.toml"), include_str!("../../../assets/presets/soft.css")),
     ("fluent", include_str!("../../../assets/presets/fluent.toml"), include_str!("../../../assets/presets/fluent.css")),
     ("glass", include_str!("../../../assets/presets/glass.toml"), include_str!("../../../assets/presets/glass.css")),
     (
@@ -75,8 +77,11 @@ fn preset_about_parses() {
         titles.push(a.title.clone());
         assert_eq!(a.schemes, vec![Scheme::Dark, Scheme::Light], "{name}");
         assert_eq!(a.tune[0].var, "accent", "{name}: the accent comes first");
-        let want: &[&str] =
-            if name == "default" { &["accent", "fg", "seg1", "panel"] } else { &["accent", "fg", "bg"] };
+        let want: &[&str] = match name {
+            "default" => &["accent", "fg", "seg1", "panel"],
+            "soft" => &["accent", "fg", "seg", "panel"],
+            _ => &["accent", "fg", "bg"],
+        };
         assert_eq!(a.tune.iter().map(|t| t.var.as_str()).collect::<Vec<_>>(), want, "{name}");
         let sheet = chain(css, "");
         for scheme in &a.schemes {
@@ -87,7 +92,7 @@ fn preset_about_parses() {
         let pairs = a.contrast.text.len() + a.contrast.icon.len() + a.contrast.line.len();
         assert!(pairs >= 4, "{name}: only {pairs} pair lines");
     }
-    assert_eq!(titles.len(), 4);
+    assert_eq!(titles.len(), PRESETS.len());
 }
 
 #[test]
@@ -120,7 +125,9 @@ fn an_undefined_name_fails_visibly_instead_of_vanishing() {
 
 /// The measured table of the shipped colours: lowest text and lowest icon or
 /// line ratio of each preset and scheme, two places.
-const MEASURED: [(&str, &str, f64, f64); 8] = [
+const MEASURED: [(&str, &str, f64, f64); 10] = [
+    ("soft", "dark", 4.84, 3.25),
+    ("soft", "light", 4.98, 3.68),
     ("default", "dark", 4.67, 3.02),
     ("default", "light", 4.59, 3.46),
     ("fluent", "dark", 5.06, 4.32),

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Workspaces from a running window manager: a GlazeWM-compatible WebSocket
 //! (Astur, GlazeWM) when one answers, else komorebi's subscribe pipe. One
 //! thread manages the providers; with none running the value says
@@ -14,6 +15,7 @@ use crate::win::{Owned, auto_event, signal};
 use crate::{Publisher, Service, WorkspaceOptions};
 
 pub(crate) mod glaze;
+pub(crate) mod icons;
 pub(crate) mod komorebi;
 pub(crate) mod model;
 

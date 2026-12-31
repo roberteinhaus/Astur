@@ -1,8 +1,9 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `settings schema`: every key the settings commands may change, with its
 //! type and limits, built from the parser's own tables so no limit is
 //! written twice. `docs/settings-schema.json` is the committed output.
 
-use rsb_core::config::{BAR_SPECS, BUILTIN_PRESETS, CONFIG_VERSION, KeyKind, KeySpec};
+use rsb_core::config::{BAR_SPECS, BUILTIN_PRESETS, CONFIG_VERSION, DEFAULT_PRESET, KeyKind, KeySpec};
 use serde_json::{Value, json};
 
 /// Most refs a zone list may be set to.
@@ -55,7 +56,7 @@ pub fn schema_of(specs: &[KeySpec], defaults: &BarDefaults) -> Value {
     let mut keys = vec![json!({
         "key": "preset", "file": "bar.toml", "type": "choice",
         "label": "Preset", "help": "The look and the layout the bar starts from",
-        "values": BUILTIN_PRESETS, "default": "default",
+        "values": BUILTIN_PRESETS, "default": DEFAULT_PRESET,
     })];
     let bar = |name: &str| format!("bar.*.{name}");
     if let Some(KeySpec { kind: KeyKind::Choice(values), .. }) = spec(specs, "position") {
@@ -151,7 +152,7 @@ pub(crate) mod tests {
         );
         let height = &v["keys"][2];
         assert_eq!((height["min"].clone(), height["max"].clone()), (json!(16), json!(128)));
-        assert_eq!(v["keys"][0]["values"], json!(["default", "fluent", "astur-classic", "glass"]));
+        assert_eq!(v["keys"][0]["values"], json!(["soft", "default", "fluent", "astur-classic", "glass"]));
         assert_eq!(v["keys"][4]["max_items"], 64);
         assert_eq!(
             v["file_only"],

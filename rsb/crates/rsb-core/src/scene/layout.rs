@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Layout: Taffy flexbox per zone, then the zones placed in the bar.
 
 use std::collections::HashMap;
@@ -352,7 +353,8 @@ impl Scene {
                 }
                 None => (Affine::IDENTITY, (0.0, 0.0)),
             };
-            self.arena[i].laid.xf = outer.after(&own);
+            let (tx, ty) = self.arena[i].shift;
+            self.arena[i].laid.xf = outer.after(&Affine { sx: 1.0, sy: 1.0, tx, ty }).after(&own);
             self.arena[i].laid.scroll = scroll;
         }
     }

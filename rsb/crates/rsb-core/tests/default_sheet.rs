@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Rules of the default sheet that no widget exercises on its own: a bare
 //! slider, menu separators and labels, and the one-line accent override.
 
@@ -14,10 +15,11 @@ use rsb_core::popup::{PopupProps, Side};
 use rsb_core::scene::Scene;
 
 const BASE: &str = include_str!("../../../assets/themes/base.css");
+const PANELS: &str = include_str!("../../../assets/themes/panels.css");
 const DEFAULT: &str = include_str!("../../../assets/presets/default.css");
 
 fn css(extra: &str) -> String {
-    format!("{BASE}\n{DEFAULT}\n{extra}")
+    format!("{BASE}\n{PANELS}\n{DEFAULT}\n{extra}")
 }
 
 fn open_popup(css: &str, kind: ElementKind, content: Vec<Element>, t: Instant) -> Scene {

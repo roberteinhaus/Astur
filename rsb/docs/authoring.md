@@ -16,9 +16,9 @@ A start writes whichever of these is missing, and never touches one that is
 there: a short, commented `bar.toml`, an empty `style.css` (comments only), an
 empty `widgets\` folder and the editor files described in
 [Editor setup](#editor-setup-vs-code-and-luau-lsp). With no files at all you get the
-`default` bar: chevron-shaped segments hanging from the top edge, workspaces and
-media on the left, memory, CPU, a button, the clock and the date in the middle,
-status, battery, tray and a record button on the right.
+`soft` bar: rounded capsules along the top edge, workspaces and media on the
+left, the clock, a button and the date in the middle, CPU, memory, volume,
+network and battery on the right.
 
 ## 1. bar.toml
 
@@ -33,22 +33,22 @@ change.
 
 ```toml
 config_version = 1          # must be 1 when present
-preset = "default"          # default | fluent | astur-classic | glass
+preset = "soft"             # soft | default | fluent | astur-classic | glass
 
 [[bar]]                     # zero or more; none written = the preset's bars
 name = "main"               # a-z 0-9 _ -, at most 32; also the name for: rsb toggle main
 monitors = "*"              # "*", "primary", 0, "DISPLAY2", or a list of these
 position = "top"            # top | bottom
-height = 36                 # logical px, 16 to 128
+height = 34                 # logical px, 16 to 128
 floating = false            # true: a rounded bar kept away from the screen edge
 margin = 8                  # floating only, 0 to 64
 radius = 0                  # 0 to 64; 10 when floating; a CSS border-radius wins
 reserve = true              # keep maximised windows clear of the bar
 fullscreen = "below"        # below | hide | stay, what to do over a fullscreen app
 left = ["workspaces", "media"]
-center = ["memory", "cpu", "dashboard", "clock", "date"]
+center = ["clock", "dashboard", "date"]
 center_on = "dashboard"     # this widget of `center` sits in the middle of the bar
-right = ["status", "battery", "tray", "power"]
+right = ["cpu", "memory", "volume", "network", "battery", "power"]
 
 [widget.clock]              # options for every "clock"
 format = "HH:mm"
@@ -109,7 +109,7 @@ battery shows a plug on a PC without a battery.
 
 | Widget | Options (default) | Behaviour |
 |---|---|---|
-| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). Needs `control = workspaces` |
+| `workspaces` | `monitor = "own"`, `hide_empty = false`, `label = "display_name"`, `wheel = true`, `style = "pills"`, `active_format = "{label}"`, `icons = 0` | one pill per workspace from Astur, GlazeWM or komorebi; a click focuses, the wheel steps; `own` shows the bar's monitor (matched by handle, then device name, then position; no match shows all), `all` shows every monitor; `label` is `display_name` or `name`; `style = "text"` draws plain labels (the root gets the class `plain`), and `active_format` is how the focused label reads (`"-{label}-"` gives `-8-`). `icons = 4` puts the icon of each program with a window there after the label, one per program, up to four, then `+2` for the rest (Astur and GlazeWM; the pill gets the class `apps`); a dark icon has a light edge on a dark bar and a light one a dark edge on a light bar, and an icon slides along when its window moves to another workspace. Needs `control = workspaces` |
 | `title` | `max_width = 360`, `show_process = false` | the focused window's title with an ellipsis; empty on the desktop. Needs `read = window` |
 | `clock` | `format = "HH:mm"`, `alt_format = "ddd d MMM HH:mm:ss"`, `hover_format = ""`, `timezone = "local"` | a click swaps to `alt_format` (set it to `""` to turn that off); `hover_format` is what the clock shows while the pointer is over it (`"HH:mm:ss"`), and the seconds only tick while it does; ticks on the boundary of the format's finest unit, and at once after sleep or a clock change |
 | `date` | `format = "ddd d MMM"`, `hover_format = ""`, `timezone = "local"`, `popup = false` | `hover_format` is the long form shown while hovered (`"dddd d MMMM, yyyy"`); ticks once an hour. `popup = true` makes a click open a month calendar (the popup named `calendar`: today in the accent colour, the wheel and the arrow buttons change the month) |
@@ -162,7 +162,8 @@ a typo shows. Time formats are described under `rsb.time.format`.
 
 | Preset | What it is |
 |---|---|
-| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them |
+| `soft` | the default: quiet rounded capsules with 6 px of wallpaper above, Segoe UI 13 px, Fluent icons, one soft accent, the programs of each workspace as icons, the PC's state in one capsule on the right. The same panels as `default`, rounded; the middle capsule widens into the dashboard |
+| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them. The default look before 4.0, kept under its own name |
 | `fluent` | full width, translucent, dark or light with Windows, Segoe UI 13 px, Fluent icons, accent pills for workspaces: the first default look, kept under its own name |
 | `astur-classic` | Astur's own bar: height 28, Segoe UI at 14 px, Astur's dark (`#C0CAF5` on `#1A1B26`, accent `#66AAFF`) and light (`#1B1E24` on `#ECEEF2`, accent `#336382`) colours, semibold text, workspaces left, title in the middle, `cpu memory volume battery clock` right, text labels `CPU`, `RAM`, `VOL`, `BAT` instead of icons (`VOL MUTE` while muted), square 34 px workspace pills with no gap and no outline, 16 px between widgets, 8 px at the edges. Differences that remain: the dark palette is the base and the light one follows the Windows theme (Astur's own default is dark unless its theme setting says otherwise); the title is centred on the bar, not in the space left between the zones; Astur's layout indicator has no RSB widget and is left out. Astur's "inactive" colour is below 4.5:1 contrast, so empty workspace labels use a lighter or darker shade |
 | `glass` | floating (margin 8, radius 12), acrylic backdrop with a translucent fallback colour, each zone a pill, no shadow on the bar (the window edge would cut it) |
@@ -182,6 +183,9 @@ accent (`--accent`, `--accent-fg`, `--accent-text` for text on a tinted row,
 once for dark and once for light, and `--d`, the depth of a chevron point
 (13 px). Change a colour in your `style.css` by setting the property there.
 
+`soft` has `--seg` for its capsules (`--raised` for the workspace you are on,
+`--hover`, `--press`) and the same popup colours as `default`.
+
 Every preset sets the same six accent tokens on `:root`, so one accent works on
 all of them and survives a preset switch: `--accent` (fills, the focused
 workspace), `--accent-fg` (text and icons on the accent), `--accent-hover` and
@@ -195,13 +199,13 @@ If the colours block made by rsb settings is at the end of your style.css, chang
 ### Your own preset
 
 To change everything about a preset, its bar layout and every rule of its
-sheet, copy it: `rsb eject --preset default` (or **Make my own** in Astur's
+sheet, copy it: `rsb eject --preset soft` (or **Make my own** in Astur's
 Settings) writes `presets\custom.toml` and `presets\custom.css` into the config
 folder, and `preset = "custom"` in `bar.toml` picks it. Both files are yours: the
 TOML is a preset's `bar.toml` (its `[[bar]]` tables, zones and widget options),
 the CSS its whole sheet. Save either and the bar changes at once; a mistake shows
 on the bar with the file and line, and the last good version stays. The built-in
-presets stay as shipped, so picking `default` again gives ours, and `custom`
+presets stay as shipped, so picking `soft` again gives ours, and `custom`
 yours.
 
 - Your `bar.toml` and `style.css` still sit on top of it, as on any preset. A
@@ -524,7 +528,17 @@ the whole chain.
 | `backdrop` | `none \| acrylic \| mica` | no | no |
 
 `transition` takes `property duration [easing] [delay]`, a list is allowed
-(`transition: background-color 120ms ease-out, color 120ms`). A size can also move to and from `auto`: with `.item { transition: width 200ms ease-out; }` a box that grows to fit new text, or opens a hidden part, slides to its new width instead of jumping. `backdrop` works
+(`transition: background-color 120ms ease-out, color 120ms`). A size can also move to and from `auto`: with `.item { transition: width 200ms ease-out; }` a box that grows to fit new text, or opens a hidden part, slides to its new width instead of jumping.
+
+An element can also slide to another place in its widget. `glide = "name"` names
+it (a plain string, one element per name): when another element has that name
+after an update, it starts where the last one was drawn. With `glide_box`
+instead only its background, border and shadow slide, under everything its
+siblings show, and stretch to the new size on the way: that is how the highlight
+of the workspaces moves. The time is the element's `transition` on `transform`
+(`.item { transition: transform 200ms ease-in-out; }`); without one it jumps.
+
+`backdrop` works
 on the bar only; `acrylic` and `mica` need Windows 11 and show the bar's own
 translucent background where Windows draws a flat colour. A box has one border
 colour: two sides with different colours warn and the last one wins. Text that
@@ -709,7 +723,8 @@ text with `value`, `placeholder`, `on_change`, `on_submit`), `rsb.slider`
 (`value`, `min`, `max`, `step`, `on_change`) and `rsb.scroll` (a column that
 scrolls; give it a `height` or `max-height`) are the other parts. Keys reach
 `on_key`; `focusable`, `autofocus`, `nav`, `disabled`, `checked` and `reveal`
-control focus and selection. `rsb.fuzzy(query, items, { key = ..., limit = 50 })`
+control focus and selection; `glide` and `glide_box` let an element slide from
+one place to another (see `transition`). `rsb.fuzzy(query, items, { key = ..., limit = 50 })`
 ranks items best first and forgives typos; `rsb.fuzzy_match(query, text)` gives
 the character positions to highlight. A click, a key press or `rsb popup` is a
 *gesture*: commands that change the system (`power:sleep()`,

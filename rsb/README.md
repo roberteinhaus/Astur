@@ -25,27 +25,26 @@ until Astur restarts. RSB also runs on its own, with or without a window manager
 
 ## The default bar
 
-With no `bar.toml` you get one bar per monitor along the top edge, 36 px tall,
-reserving its space, dark or light with Windows. It is drawn as chevron-edged
-segments in three tones with an accent, in JetBrains Mono with SVG icons:
+With no `bar.toml` you get one bar per monitor along the top edge, 34 px tall,
+reserving its space, dark or light with Windows. It is drawn as quiet rounded
+capsules with one accent colour (the `soft` preset):
 
-- left: workspaces and the media control (title and artist, a progress line
-  along its lower edge, a click opens the player panel);
-- centre: memory, CPU, the dashboard button, the clock (hover for seconds) and
-  the date (a click opens a calendar), with the button centred on the bar;
-- right: microphone and Bluetooth at a glance, battery, an empty tray segment
-  that keeps the group's shape and the power button.
+- left: workspaces, each with the icons of its programs, and the media control
+  (title and artist, a click opens the player panel);
+- centre: the clock (hover for seconds), the dashboard button and the date (a
+  click opens a calendar), with the button centred on the bar;
+- right: CPU, memory, volume and network (a click opens their panels) and
+  battery.
 
 The dashboard button opens a panel that grows out of it: quick tiles (power
 mode, Bluetooth, audio output, apps, power menu) and a page for each,
 with a searchable app launcher (`rsb popup launcher` opens it from a hotkey
-tool). The power button opens a full-screen menu (Power off, Restart, Sleep,
+tool). Its power tile opens a full-screen menu (Power off, Restart, Sleep,
 Lock) that needs a deliberate click or Enter and never forces programs closed.
-The `volume` and `network` widgets, which are not in the default bar, bring
-panels of their own. Everything above is a Luau widget file written against
+Everything above is a Luau widget file written against
 the public API, so `rsb eject <widget>` copies any of them for you to change.
-Other presets (`fluent`, `glass`, `astur-classic`) are selected with
-`preset = "<name>"` in `bar.toml`, and `rsb eject --preset <name>` copies one as
+Other presets (`default`, the chevron segments of versions before 4.0, `fluent`,
+`glass`, `astur-classic`) are selected with `preset = "<name>"` in `bar.toml`, and `rsb eject --preset <name>` copies one as
 `custom`, your own preset to change everything about.
 
 ## Build

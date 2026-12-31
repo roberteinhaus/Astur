@@ -429,6 +429,9 @@ fn sheet_for(preset: &str) -> Arc<Stylesheet> {
     let text = |rel: &str| std::fs::read_to_string(assets().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"));
     let (mut sheet, diags) = Stylesheet::parse(&text("themes/base.css"), "base.css");
     assert!(diags.is_empty(), "base.css: {diags:?}");
+    let (panels, diags) = Stylesheet::parse(&text("themes/panels.css"), "panels.css");
+    assert!(diags.is_empty(), "panels.css: {diags:?}");
+    sheet.append(panels);
     let (p, diags) = Stylesheet::parse(&text(&format!("presets/{preset}.css")), &format!("{preset}.css"));
     assert!(diags.is_empty(), "{preset}.css: {diags:?}");
     sheet.append(p);
@@ -590,7 +593,8 @@ impl Rig {
             h.send(e);
         }
         let r = renderer();
-        let sheet = sheet_for("default");
+        // The soft preset has the same panels: `RSB_PANEL_PRESET=soft` draws and checks them in its look.
+        let sheet = sheet_for(&std::env::var("RSB_PANEL_PRESET").unwrap_or("default".into()));
         let mut scene =
             Scene::new(&bar, BarGeometry { width_px: SCREEN_W, height_px: 36, scale: 1.0 }, scene_env(dark, &r));
         scene.set_stylesheet(sheet.clone());
@@ -2425,7 +2429,8 @@ fn no_panel_draws_an_accent_stripe_on_one_edge_in_any_state() {
     assert!(seen > 100, "{seen} draw lists checked");
 
     // The stylesheet itself never asks for one: no single-side border, no inset shadow, no bar pseudo-element.
-    let css = std::fs::read_to_string(assets().join("presets").join("default.css")).unwrap();
+    let read = |rel: &str| std::fs::read_to_string(assets().join(rel)).unwrap();
+    let css = read("themes/panels.css") + &read("presets/default.css") + &read("presets/soft.css");
     for (n, line) in css.lines().enumerate() {
         let l = line.trim();
         let side = [
@@ -2438,9 +2443,9 @@ fn no_panel_draws_an_accent_stripe_on_one_edge_in_any_state() {
             "border-top-",
             "border-bottom-",
         ];
-        assert!(!side.iter().any(|p| l.starts_with(p)), "default.css line {}: {l}", n + 1);
-        assert!(!(l.starts_with("box-shadow") && l.contains("inset")), "default.css line {}: {l}", n + 1);
-        assert!(!l.contains("::before") && !l.contains("::after"), "default.css line {}: {l}", n + 1);
+        assert!(!side.iter().any(|p| l.starts_with(p)), "line {} of the panel sheets: {l}", n + 1);
+        assert!(!(l.starts_with("box-shadow") && l.contains("inset")), "line {} of the panel sheets: {l}", n + 1);
+        assert!(!l.contains("::before") && !l.contains("::after"), "line {} of the panel sheets: {l}", n + 1);
     }
 }
 

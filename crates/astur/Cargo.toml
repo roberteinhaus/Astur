@@ -1,7 +1,7 @@
 # Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 [package]
 name = "astur"
-version = "3.3.0"
+version = "4.0.0"
 edition = "2021"
 description = "Alt-drag move/resize + tiling window manager for Windows"
 license = "Apache-2.0"

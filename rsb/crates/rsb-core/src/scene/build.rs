@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Building the node arena: the skeleton, the widget trees, node keys,
 //! style (with a per-node cache) and transitions.
 
@@ -325,6 +326,8 @@ impl<'a> Builder<'a> {
             animating: false,
             base_sig: 0,
             laid: Laid::default(),
+            shift: (0.0, 0.0),
+            box_at: None,
         });
         self.specs.push(Spec {
             key: a.key,

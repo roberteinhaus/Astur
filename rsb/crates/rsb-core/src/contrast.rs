@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Contrast: one module for the checks that tests, `settings presets`,
 //! `settings get` and `settings set color.accent` all rely on.
 //!
@@ -429,13 +430,28 @@ fn is_off_state(c: Color) -> bool {
     OFF_STATE_COLORS.iter().any(|h| c == Color::rgba8((h >> 16) as u8, (h >> 8) as u8, *h as u8, 255))
 }
 
+/// The colour of a gradient along `start` to `end` at `p`.
+fn gradient_at(start: PointF, end: PointF, stops: &[(f32, Color)], p: PointF) -> Color {
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
+    let len2 = (dx * dx + dy * dy).max(f32::MIN_POSITIVE);
+    let t = (((p.x - start.x) * dx + (p.y - start.y) * dy) / len2).clamp(0.0, 1.0);
+    let after = stops.iter().position(|s| s.0 > t).unwrap_or(stops.len());
+    match (after.checked_sub(1).and_then(|i| stops.get(i)), stops.get(after)) {
+        (Some(a), Some(b)) => a.1.lerp(b.1, (t - a.0) / (b.0 - a.0)),
+        (Some(one), None) | (None, Some(one)) => one.1,
+        (None, None) => Color::TRANSPARENT,
+    }
+}
+
 /// Every text and icon item of `draw` (inside `within` when given) against
 /// the fills drawn under it: text needs 4.5:1, an icon from the SVG set 3:1,
 /// the off-state colour 3:1. Translucent fills are composited over black and
 /// over white and the worse result counts. Items in a group that is fully
-/// transparent are not on screen and are skipped. A gradient behind an item,
-/// or a group half way through a fade, is an error: contrast is not measured
-/// for it, so the caller settles the frame first.
+/// transparent are not on screen and are skipped. A gradient that is one colour
+/// behind the whole item (a line along the edge of a box) counts as that
+/// colour. One that changes behind an item, or a group half way through a fade,
+/// is an error: contrast is not measured for it, so the caller settles the
+/// frame first.
 pub fn of_draw_list(draw: &DrawList, within: Option<RectF>) -> Result<Vec<DrawContrast>, String> {
     let mut out = Vec::new();
     let mut open: Vec<f32> = Vec::new();
@@ -480,16 +496,21 @@ pub fn of_draw_list(draw: &DrawList, within: Option<RectF>) -> Result<Vec<DrawCo
                 DrawCmd::FillPath { path, fill } if in_polygon(centre, &polygon_points(path)) => Some(fill),
                 _ => None,
             };
-            match solid {
-                Some(Fill::Solid(c)) => {
-                    for bg in &mut under {
-                        *bg = c.over(*bg);
+            let color = match solid {
+                Some(Fill::Solid(c)) => *c,
+                Some(Fill::Linear { start, end, stops }) => {
+                    let (r, b) = (rect.right(), rect.bottom());
+                    let corners = [(rect.x, rect.y), (r, rect.y), (rect.x, b), (r, b)];
+                    let here = gradient_at(*start, *end, stops, centre);
+                    if corners.iter().any(|&(x, y)| gradient_at(*start, *end, stops, PointF { x, y }) != here) {
+                        return Err(format!("{label}: a gradient behind it, contrast is not measured"));
                     }
+                    here
                 }
-                Some(Fill::Linear { .. }) => {
-                    return Err(format!("{label}: a gradient behind it, contrast is not measured"));
-                }
-                None => {}
+                None => continue,
+            };
+            for bg in &mut under {
+                *bg = color.over(*bg);
             }
         }
         let ratio = under.iter().map(|bg| Color::contrast_ratio(color.over(*bg), *bg)).fold(f32::MAX, f32::min);

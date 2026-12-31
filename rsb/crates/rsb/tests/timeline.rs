@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `rsb render --timeline`: a script of pointer, key, popup and fake-service
 //! steps played on a virtual clock with no window, and the pictures it
 //! captures. Nothing here shows a window or sends input anywhere, so these
@@ -107,7 +108,7 @@ const HOVER: &str = "0 capture rest\n\
 #[test]
 fn hovering_the_date_widens_it_over_200_ms_of_virtual_time_and_leaving_narrows_it() {
     let dir = scratch("hover");
-    let r = render(&dir, HOVER, &["--screen", "1920x200"]);
+    let r = render(&dir, HOVER, &["--screen", "1920x200", "--preset", "default"]);
     assert_eq!(r.code, 0, "{} {}", r.stdout, r.stderr);
     assert!(r.stdout.contains("wrote 5 picture(s), 0 problem(s)"), "{}", r.stdout);
     let (rest, d50, d100, d400, after) = (
@@ -182,7 +183,7 @@ fn a_bar_can_be_captured_alone_and_a_closed_popup_is_a_failed_step_not_a_blank_p
     assert!(r.stderr.contains("line 2: capture 'nothing': popup:nothing is not on screen at 200 ms"), "{}", r.stderr);
     assert!(r.stdout.contains("wrote 2 picture(s), 1 problem(s)"), "{}", r.stdout);
     let bar = Pic::open(&dir, "bar_only.png");
-    assert_eq!((bar.width, bar.height), (1280, 36), "a bar is its own window's size");
+    assert_eq!((bar.width, bar.height), (1280, 34), "a bar is its own window's size");
     assert!(!dir.join("out").join("nothing.png").exists());
     assert!(dir.join("out").join("after.png").exists(), "the steps after a failed one still run");
 }
@@ -196,7 +197,7 @@ fn panel_config(dir: &Path) {
     write(
         &dir.join("cfg"),
         "bar.toml",
-        "config_version = 1\n[[bar]]\ncenter = [\"memory\", \"cpu\", \"mypanel\", \"clock\", \"date\"]\ncenter_on = \"mypanel\"\n",
+        "config_version = 1\npreset = \"default\"\n[[bar]]\ncenter = [\"memory\", \"cpu\", \"mypanel\", \"clock\", \"date\"]\ncenter_on = \"mypanel\"\n",
     );
 }
 

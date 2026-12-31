@@ -1,11 +1,17 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The one workspaces model both providers are mapped to, with the caps
 //! applied (provider data is untrusted).
+
+use std::sync::Arc;
 
 use rsb_core::value::Value;
 use serde_json::Value as Json;
 
 use crate::util::{cut_chars, map, text};
 use crate::{MAX_MONITORS, MAX_WORKSPACE_NAME, MAX_WORKSPACES_PER_MONITOR};
+
+/// Windows of one workspace looked at for its programs.
+const MAX_WINDOWS: usize = 64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Workspace {
@@ -14,6 +20,10 @@ pub(crate) struct Workspace {
     pub focused: bool,
     pub visible: bool,
     pub window_count: u32,
+    /// Window handles, when the window manager sends them.
+    pub windows: Vec<i64>,
+    /// One image key per program (`icons`).
+    pub apps: Vec<Arc<str>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +81,7 @@ impl Model {
                             ("visible", Value::Bool(w.visible)),
                             ("has_windows", Value::Bool(w.window_count > 0)),
                             ("window_count", Value::Int(i64::from(w.window_count))),
+                            ("apps", Value::List(w.apps.iter().map(|k| text(k)).collect())),
                         ])
                     })
                     .collect();
@@ -121,7 +132,8 @@ fn str_of(v: &Json, key: &str) -> Option<String> {
     v.get(key).and_then(Json::as_str).map(str::to_string)
 }
 
-fn count_windows(node: &Json, depth: usize) -> u32 {
+/// Counts the windows under `node` and collects their handles into `handles`.
+fn count_windows(node: &Json, depth: usize, handles: &mut Vec<i64>) -> u32 {
     if depth > 32 {
         return 0;
     }
@@ -130,8 +142,9 @@ fn count_windows(node: &Json, depth: usize) -> u32 {
         for c in children {
             if c.get("type").and_then(Json::as_str) == Some("window") {
                 n += 1;
+                handles.extend(c.get("handle").and_then(Json::as_i64).filter(|_| handles.len() < MAX_WINDOWS));
             } else {
-                n += count_windows(c, depth + 1);
+                n += count_windows(c, depth + 1, handles);
             }
         }
     }
@@ -155,12 +168,15 @@ pub(crate) fn from_glaze(data: &Json) -> Model {
                 .filter(|d| !d.is_empty())
                 .map(|d| clean_name(&d))
                 .unwrap_or_else(|| name.clone());
+            let mut windows = Vec::new();
             workspaces.push(Workspace {
                 display_name: display,
                 name,
                 focused: w.get("hasFocus").and_then(Json::as_bool).unwrap_or(false),
                 visible: w.get("isDisplayed").and_then(Json::as_bool).unwrap_or(false),
-                window_count: count_windows(w, 0),
+                window_count: count_windows(w, 0, &mut windows),
+                windows,
+                apps: Vec::new(),
             });
         }
         monitors.push(Monitor {
@@ -210,6 +226,8 @@ pub(crate) fn from_komorebi(state: &Json) -> Model {
                 visible: j == shown,
                 focused: j == shown && i == focused_monitor,
                 window_count: komorebi_windows(w),
+                windows: Vec::new(),
+                apps: Vec::new(),
             });
         }
         let name = str_of(m, "name")

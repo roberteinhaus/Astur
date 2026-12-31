@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Preset previews: a PNG of each preset's bar in each colour scheme, drawn
 //! by the same path as `rsb render`, with sample values and a held clock so
 //! the picture is stable. Rendered on demand and kept in a cache folder, so
@@ -7,7 +8,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-use rsb_core::config::{BUILTIN_PRESETS, is_user_preset_name};
+use rsb_core::config::{BUILTIN_PRESETS, DEFAULT_PRESET, is_user_preset_name};
 use rsb_core::contract::{ConfigFile, ErrorCode, FileHash, SettingsError, fixes};
 use rsb_core::diag::Severity;
 use rsb_core::fnv::Fnv1a64;
@@ -343,7 +344,7 @@ pub fn render(presets: &[String], opts: &PreviewOpts) -> Result<Vec<Preview>, Se
         let mut built = if opts.mine {
             cfgload::build_as(&opts.config_dir, name)
         } else {
-            cfgload::build(if users { &opts.config_dir } else { &widget_dir }, Some(name), "default")
+            cfgload::build(if users { &opts.config_dir } else { &widget_dir }, Some(name), DEFAULT_PRESET)
         };
         if users
             && !opts.mine

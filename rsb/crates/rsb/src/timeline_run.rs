@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! `rsb render --timeline`: the real app (scenes, popup manager, script
 //! thread, fake services) driven by a script on a virtual clock, with no
 //! window. Bars and popups are drawn into memory by `Headless`; a `capture`
@@ -464,7 +465,8 @@ pub fn run(config_dir: Option<&Path>, log_dir: Option<&Path>, o: &TimelineOpts) 
     };
     let config_dir = paths::config_dir(config_dir);
     let mut font_cache = FontCache::default();
-    let mut built = cfgload::build_cached(&config_dir, o.preset.as_deref(), "default", &mut font_cache);
+    let mut built =
+        cfgload::build_cached(&config_dir, o.preset.as_deref(), rsb_core::config::DEFAULT_PRESET, &mut font_cache);
     if built.config.is_none() {
         built.config = rsb_core::config::load_config(None, &|n| assets::preset_toml(n).map(str::to_string))
             .config

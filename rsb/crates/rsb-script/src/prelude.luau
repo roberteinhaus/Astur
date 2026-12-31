@@ -1,4 +1,5 @@
 --!nonstrict
+-- Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 -- The rsb module, written in Luau on top of a small set of native functions
 -- (N). It runs once per VM before the sandbox is switched on, and returns the
 -- entry points the Rust runtime drives (E). Nothing here is reachable by
@@ -911,6 +912,15 @@ SPECIAL.autofocus = function(def, v, _, level)
 	def.autofocus = bool_value("autofocus", v, level)
 	return true
 end
+for _, key in ipairs({ "glide", "glide_box" }) do
+	SPECIAL[key] = function(def, v, _, level)
+		if type(v) ~= "string" then
+			error(key .. " must be a string, got " .. type(v), level)
+		end
+		def[key] = v
+		return true
+	end
+end
 SPECIAL.nav = function(def, v, _, level)
 	def.nav = enum_value("nav", v, level)
 	return true
@@ -1649,6 +1659,8 @@ mount = function(def, parent_scope, inst)
 		focusable = def.focusable,
 		autofocus = def.autofocus,
 		nav = def.nav,
+		glide = def.glide,
+		glide_box = def.glide_box,
 	}
 	def.live = node
 	-- Props bind under the names the snapshot reads.

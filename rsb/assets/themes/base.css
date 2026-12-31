@@ -1,3 +1,4 @@
+/* Modified by Robert Einhaus in 2026 (fork of Page011/Astur). */
 /* The structure every preset builds on: spacing, icon and text sizes, the
    states widgets mark with classes, and the error plate. Colours come from
    custom properties (--fg, --muted, --warn, ...) with fallbacks, so a bar
@@ -67,11 +68,32 @@ box.workspaces {
 	border-radius: 11px;
 	justify-content: center;
 	align-items: center;
-	transition: background-color 120ms ease-out;
+	/* transform: how long the highlight takes from one to the next. */
+	transition: background-color 120ms ease-out, transform 200ms ease-in-out, width 200ms ease-in-out;
 }
 
 .ws.focused {
 	font-weight: 600;
+}
+
+/* A workspace that shows its programs: quieter while it is not on screen. */
+.ws.apps {
+	gap: 5px;
+}
+
+/* The icon has 2 px of room around it for the edge of a dark or a light one.
+   transform: how long it takes to another workspace. */
+.ws .app-icon {
+	margin: -2px;
+	transition: transform 200ms ease-in-out, opacity 200ms ease-out;
+}
+
+.ws.occupied .app-icon {
+	opacity: 0.65;
+}
+
+.ws .more {
+	font-size: 11px;
 }
 
 /* States a widget puts on its own root element. */

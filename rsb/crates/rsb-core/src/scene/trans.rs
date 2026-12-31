@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Transitions: which style values animate, how a change starts one, and the
 //! value of a running one at a given time.
 
@@ -88,6 +89,13 @@ pub(super) struct Running {
     delay: Duration,
     duration: Duration,
     easing: Easing,
+}
+
+impl Running {
+    /// Does it change the element's own box rather than its size or content?
+    pub(super) fn is_box(&self) -> bool {
+        matches!(self.slot, Slot::Background | Slot::BorderColor | Slot::BoxShadow)
+    }
 }
 
 /// Whether a `transition-property` entry names this slot (a shorthand covers

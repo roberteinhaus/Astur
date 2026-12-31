@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Reading the config folder: `bar.toml`, then the style sheet chain (the
 //! base theme, the preset's sheet, `@import`ed files, `style.css`). Used by
 //! the first start, the config reader thread and `rsb render`; it never
@@ -471,10 +472,10 @@ mod tests {
         let dir = TempDir::new("cfg");
         let b = build(dir.path(), None, "default");
         let cfg = b.config.expect("a config");
-        let preset_height: u32 = crate::assets::preset_toml("default")
+        let preset_height: u32 = crate::assets::preset_toml(DEFAULT_PRESET)
             .and_then(|t| t.lines().find_map(|l| l.trim().strip_prefix("height = ")?.parse().ok()))
             .expect("the default preset sets a height");
-        assert_eq!((cfg.preset.as_str(), cfg.bars.len(), cfg.bars[0].height), ("default", 1, preset_height));
+        assert_eq!((cfg.preset.as_str(), cfg.bars.len(), cfg.bars[0].height), (DEFAULT_PRESET, 1, preset_height));
         assert!(b.diagnostics.is_empty(), "{:?}", b.diagnostics);
         assert!(b.sheet.is_some_and(|s| s.rule_count() > 10));
     }

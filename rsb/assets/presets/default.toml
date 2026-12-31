@@ -1,5 +1,6 @@
 # Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
-# default: chevron segments along the top edge, dark or light with Windows.
+# default: chevron segments along the top edge, dark or light with Windows. The
+# look of a bar that names no preset until 4.0; that is soft now.
 # A bar 36 px tall with the segments hanging from its lower 26 px; the button
 # in the middle is centred on the bar. Keys you leave out of your own
 # bar.toml come from here.
@@ -20,7 +21,7 @@ right = ["status", "battery", "tray", "power"]
 [widget.workspaces]
 hide_empty = false
 style = "text"
-active_format = "-{label}-"
+icons = 4
 
 [widget.media]
 format = "{title} - {artist}"
@@ -61,7 +62,7 @@ mic = true
 bluetooth = true
 
 [about]
-title = "Default"
+title = "Chevrons"
 description = "Chevron segments along the top edge, with a panel for every widget."
 schemes = ["dark", "light"]
 tune = [{ var = "accent", label = "Accent" }, { var = "fg", label = "Text" }, { var = "seg1", label = "Segments" }, { var = "panel", label = "Panels" }]
@@ -96,4 +97,5 @@ decorative = [
     "lock-curtain",
     "scrollbar-thumb",
     "row-tint",
+    "edge",
 ]

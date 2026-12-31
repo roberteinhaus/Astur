@@ -227,7 +227,7 @@ impl Mirrors {
 #[derive(Clone, PartialEq, Default, Debug)]
 struct Rows {
     /// The 13 single-key binds in `BINDS` order; "" = cleared (not written).
-    keys: [String; 13],
+    keys: [String; 14],
     /// One per workspace, also past `workspaces`: those keep what the file
     /// sets for workspaces not shown, for when the count goes back up.
     ws: Vec<WsRow>,
@@ -1444,7 +1444,7 @@ impl App {
             note(ui, &format!("Hold {name} and press the key shown. To change a shortcut, click its key and press the new one ({held} is added for you). Esc cancels, Backspace clears."));
         }
         section(ui, f, "Windows");
-        for (i, &meta) in BINDS.iter().enumerate().take(9) {
+        for (i, &meta) in BINDS.iter().enumerate().take(10) {
             let k = (&mut m.rows.keys[i], dm.rows.keys[i].as_str());
             let n = notes(&issues, |x| BIND_ACTIONS[i].contains(&x.action));
             keys |= key_row(ui, f, meta, k, live[i], (&held, &n), i);
@@ -1549,7 +1549,7 @@ impl App {
                 &d.browser,
             );
             section(ui, f, "Scrolling layout keys");
-            for (i, &meta) in BINDS.iter().enumerate().skip(9) {
+            for (i, &meta) in BINDS.iter().enumerate().skip(10) {
                 let k = (&mut m.rows.keys[i], dm.rows.keys[i].as_str());
                 let n = notes(&issues, |x| BIND_ACTIONS[i].contains(&x.action));
                 keys |= key_row(ui, f, meta, k, live[i], (&held, &n), i);
@@ -3548,14 +3548,15 @@ impl App {
 type Meta<'a> = (&'a str, &'a str, &'a str);
 
 /// The 13 single-key bindings, in `Mirrors::keys` order.
-const BINDS: [Meta<'static>; 13] = [
+const BINDS: [Meta<'static>; 14] = [
     ("Focus next window", "With Shift too it swaps the window forward instead.", "key_focus_next"),
     ("Focus previous window", "With Shift too it swaps the window backward.", "key_focus_prev"),
     ("Make the main window smaller", "Main + side: a narrower main window. Spiral: a smaller first split. Scrolling: a narrower column (with Shift: a shorter window). Mosaic: the window 10% smaller.", "key_shrink_master"),
     ("Make the main window bigger", "The opposite, in every layout.", "key_grow_master"),
     ("Make it the main window", "Moves the active window into the big spot. Scrolling: makes its column full width, or back. Mosaic: moves it to the slot nearest the middle.", "key_promote_master"),
     ("Turn tiling on or off", "Off leaves every window floating, as on plain Windows; workspaces keep working.", "key_toggle_tiling"),
-    ("Float or tile the window", "Lifts the active window out of the tiling so you can place it yourself, or puts it back.", "key_toggle_float"),
+    ("Float or tile the window", "Lifts the active window out of the tiling so you can place it yourself, or puts it back. It floats again where it last did.", "key_toggle_float"),
+    ("Fill the workspace", "The active window covers the others, with the gaps kept, as if it were alone. Again: back to its place.", "key_toggle_fullscreen"),
     ("Close the window", "", "key_close_window"),
     ("Cycle layout", "Steps this workspace through the layouts. With Shift: back. A workspace key on the same key keeps it.", "key_cycle_layout"),
     ("Cycle column width", "Scrolling: steps the column through its widths. With Shift: the window's height.", "key_cycle_width"),
@@ -3564,9 +3565,9 @@ const BINDS: [Meta<'static>; 13] = [
     ("Pull into the right column", "Scrolling: stacks the window into the column on its right. If it already shares a column, it gets its own instead.", "key_consume_right"),
 ];
 
-/// What each of the 13 binds runs, alone and with Shift (compile_keys'
+/// What each of the 14 binds runs, alone and with Shift (compile_keys'
 /// built-ins), to find its notes among compile_keys' issues.
-const BIND_ACTIONS: [[Action; 2]; 13] = {
+const BIND_ACTIONS: [[Action; 2]; 14] = {
     use Action::*;
     [
         [FocusNext, SwapNext],
@@ -3576,6 +3577,7 @@ const BIND_ACTIONS: [[Action; 2]; 13] = {
         [PromoteMaster, PromoteMaster],
         [ToggleTiling, ToggleTabbed],
         [ToggleFloat, ToggleFloat],
+        [ToggleFullscreen, ToggleFullscreen],
         [CloseWindow, CloseWindow],
         [NextLayout, PreviousLayout],
         [CycleWidth, CycleHeight],
@@ -6064,6 +6066,11 @@ const ACTIONS: &[(&str, &str, Arg)] = &[
     ("grow_master", "Make the main window bigger", Arg::None),
     ("toggle_tiling", "Turn tiling on or off", Arg::None),
     ("toggle_float", "Float or tile the window", Arg::None),
+    (
+        "toggle_fullscreen",
+        "Fill the workspace with the window",
+        Arg::None,
+    ),
     ("close", "Close the window", Arg::None),
     ("terminal", "Open the terminal", Arg::None),
     ("browser", "Open the browser", Arg::None),
@@ -6230,8 +6237,8 @@ fn cheat_sheet(c: &Config) -> String {
     lines.join("\n") + "\n"
 }
 
-/// The 13 single-key binds' VK codes, in `BINDS` order.
-fn binds(c: &Config) -> [u32; 13] {
+/// The 14 single-key binds' VK codes, in `BINDS` order.
+fn binds(c: &Config) -> [u32; 14] {
     [
         c.key_focus_next,
         c.key_focus_prev,
@@ -6240,6 +6247,7 @@ fn binds(c: &Config) -> [u32; 13] {
         c.key_promote_master,
         c.key_toggle_tiling,
         c.key_toggle_float,
+        c.key_toggle_fullscreen,
         c.key_close_window,
         c.key_cycle_layout,
         c.key_cycle_width,
@@ -6249,7 +6257,7 @@ fn binds(c: &Config) -> [u32; 13] {
     ]
 }
 
-fn binds_mut(c: &mut Config) -> [&mut u32; 13] {
+fn binds_mut(c: &mut Config) -> [&mut u32; 14] {
     [
         &mut c.key_focus_next,
         &mut c.key_focus_prev,
@@ -6258,6 +6266,7 @@ fn binds_mut(c: &mut Config) -> [&mut u32; 13] {
         &mut c.key_promote_master,
         &mut c.key_toggle_tiling,
         &mut c.key_toggle_float,
+        &mut c.key_toggle_fullscreen,
         &mut c.key_close_window,
         &mut c.key_cycle_layout,
         &mut c.key_cycle_width,
@@ -6566,7 +6575,7 @@ fn ws_problems(rows: &[WsRow], count: usize) -> Vec<Option<String>> {
 
 // The tables into the Config, each only while every row in it is valid.
 
-fn fold_keys(keys: &[String; 13], c: &mut Config) {
+fn fold_keys(keys: &[String; 14], c: &mut Config) {
     for (slot, k) in binds_mut(c).into_iter().zip(keys) {
         if let Some(vk) = key_to_vk(k) {
             *slot = vk;
@@ -6983,6 +6992,7 @@ fn conf_pairs(c: &Config) -> (Pairs, Pairs) {
         ("key_promote_master", vk_to_key(c.key_promote_master)),
         ("key_toggle_tiling", vk_to_key(c.key_toggle_tiling)),
         ("key_toggle_float", vk_to_key(c.key_toggle_float)),
+        ("key_toggle_fullscreen", vk_to_key(c.key_toggle_fullscreen)),
         ("key_close_window", vk_to_key(c.key_close_window)),
         ("key_cycle_layout", vk_to_key(c.key_cycle_layout)),
         ("key_cycle_width", vk_to_key(c.key_cycle_width)),
@@ -7459,7 +7469,7 @@ fn rsb_section(ui: &mut Ui, f: &mut Find) -> Option<String> {
                 // One preset of the person's own: made from the one in use,
                 // or opened once it is there.
                 let own = own_preset(presets);
-                let from = now.as_deref().unwrap_or("default");
+                let from = now.as_deref().unwrap_or("soft");
                 let meta = (
                     "Your own preset",
                     "Copies the preset in use into RSB's folder as Custom: every colour, gap and shape of it, for you to change. The bar picks up each save; the other presets stay as shipped.",
@@ -7776,7 +7786,7 @@ fn rsb_make_own(ctx: &egui::Context, from: &str, dir: &str) {
             None => (s.get.as_ref().and_then(|g| g.as_ref().ok()))
                 .and_then(|v| v["preset"]["value"].as_str().map(String::from)),
         };
-        if made && in_use.as_deref().unwrap_or("default") == from {
+        if made && in_use.as_deref().unwrap_or("soft") == from {
             s.edits.push(("preset".into(), Some("custom".into())));
         }
         s.regallery |= made;
@@ -11057,6 +11067,8 @@ fn tips(c: &Config) -> Vec<(String, &'static str)> {
     v.push((format!("{m}Enter"), "Open your terminal"));
     let float = format!("{m}{}", k(c.key_toggle_float));
     v.push((float, "Float the window, or tile it again"));
+    let full = format!("{m}{}", k(c.key_toggle_fullscreen));
+    v.push((full, "Fill the workspace with the window, and back"));
     v.push((format!("{m}{}", k(c.key_close_window)), "Close the window"));
     if c.system_menu_enabled {
         v.push((

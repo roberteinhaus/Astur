@@ -1,17 +1,17 @@
 // Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
-//! `default_config()` is the bar of the `default` preset: it is what runs
+//! `default_config()` is the bar of the `soft` preset: it is what runs
 //! when there is no `bar.toml` and no preset file can be read.
 
 use rsb_core::config::*;
 
-const DEFAULT_PRESET: &str = include_str!("../../../assets/presets/default.toml");
+const DEFAULT_PRESET: &str = include_str!("../../../assets/presets/soft.toml");
 
 fn names(v: &[ZoneItem]) -> Vec<String> {
     v.iter().map(|i| i.widget.to_string()).collect()
 }
 
 fn presets(name: &str) -> Option<String> {
-    (name == "default").then(|| DEFAULT_PRESET.to_string())
+    (name == "soft").then(|| DEFAULT_PRESET.to_string())
 }
 
 #[test]
@@ -19,11 +19,11 @@ fn the_built_in_bar_has_the_new_default_look() {
     let c = default_config();
     let b = &c.bars[0];
     assert_eq!(b.name, "main");
-    assert_eq!((b.height, b.floating, b.reserve), (36, false, true));
+    assert_eq!((b.height, b.floating, b.reserve), (34, false, true));
     assert_eq!((b.position, b.fullscreen), (Position::Top, FullscreenMode::Below));
     assert_eq!(names(&b.left), ["workspaces", "media"]);
-    assert_eq!(names(&b.center), ["memory", "cpu", "dashboard", "clock", "date"]);
-    assert_eq!(names(&b.right), ["status", "battery", "tray", "power"]);
+    assert_eq!(names(&b.center), ["clock", "dashboard", "date"]);
+    assert_eq!(names(&b.right), ["cpu", "memory", "volume", "network", "battery", "power"]);
     assert_eq!(b.center_on.as_deref(), Some("dashboard"));
 }
 

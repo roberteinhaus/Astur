@@ -23,8 +23,9 @@ A free, portable tiling window manager for Windows 10 and 11, written in Rust.
   two and one with three monitors; plug one in or out and they move, each with
   its windows ([how](#several-monitors)).
 - Hold Alt and drag anywhere on a window to move it, or right-drag to resize it.
-- A status bar on every monitor: RSB, which you can restyle, give your own
-  widgets ([how](https://github.com/roberteinhaus/Astur/blob/main/rsb/docs/tutorial.md))
+- A status bar on every monitor: RSB, which shows each workspace with the icons
+  of its programs, and which you can restyle, give your own widgets
+  ([how](https://github.com/roberteinhaus/Astur/blob/main/rsb/docs/tutorial.md))
   or a look someone shared,
   Astur's own bar from 2.5, [YASB](https://github.com/roberteinhaus/Astur/blob/main/integrations/yasb/README.md),
   or none. Upgrading from 2.5 keeps the bar you had.
@@ -70,7 +71,8 @@ Alt is Left Alt. Change it in Settings > Shortcuts.
 | Alt+arrows | Focus that way (with Shift: move the window) |
 | Alt+H / Alt+L | Shrink / grow |
 | Alt+Y | Next layout |
-| Alt+F | Float / tile the window |
+| Alt+F | Fill the workspace with the window, and back |
+| Alt+T | Float / tile the window (it floats again where it last did) |
 | Alt+W | Close the window |
 | Alt+1 ... Alt+0 | Workspace 1 to 10 (with Shift: take the window along). The same key again goes back |
 

@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Start-menu apps from the shell's AppsFolder, their icons as in-memory images, launching by
 //! id, and opening Windows' own pages (ms-settings:, ms-screenclip:). The list and the icons are
 //! read in a short-lived child process (`reader`), so the shell libraries that reading loads, and
@@ -32,6 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use self::cache::{IconCache, RELEASE_AFTER, icon_key};
 use self::shell::{AppEntry, Shell, StartMenuWatch, SystemShell};
+pub(crate) use self::shell::{icon_of_app, icon_of_file};
 use super::Worker;
 use crate::util::map;
 use crate::win::{Owned, auto_event, signal};

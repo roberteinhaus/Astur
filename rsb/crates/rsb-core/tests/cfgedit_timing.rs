@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! How long planning a change takes (debug build, printed for the notes).
 
 #[path = "cfgedit_common.rs"]
@@ -18,7 +19,7 @@ fn planning_a_change_takes_milliseconds() {
     let cases: Vec<(&str, Vec<rsb_core::contract::Op>)> = vec![
         ("set preset", vec![set("preset", json!("glass"))]),
         ("set height on the template", vec![set("bar.main.height", json!(40))]),
-        ("zone move", vec![mv("status", None, "main", Zone::Left, Some(0))]),
+        ("zone move", vec![mv("volume", None, "main", Zone::Left, Some(0))]),
         (
             "four changes",
             vec![

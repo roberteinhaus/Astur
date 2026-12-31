@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Fakes for tests and for the binary's `--fake-services` flag.
 //!
 //! - `FakeWorld`: a `ServiceFactory` whose services publish whatever a test
@@ -16,6 +17,7 @@ use rsb_core::services::{ServiceCommand, ServiceId, ServiceStatus, WorkspaceComm
 use rsb_core::value::Value;
 
 use crate::util::{map, text};
+use crate::workspaces::icons::{FOR_BARS, for_bar};
 use crate::{HubOptions, Publisher, Service, ServiceFactory, UrlOpener};
 
 mod apps;
@@ -27,6 +29,8 @@ mod wifi;
 
 struct FakeSlot {
     value: Option<Value>,
+    /// Published at every start, before the value that names them.
+    images: Vec<(String, RgbaImage)>,
     status: Option<(ServiceStatus, Option<String>)>,
     silent: bool,
     publisher: Option<Publisher>,
@@ -42,6 +46,7 @@ impl Default for FakeSlot {
     fn default() -> Self {
         FakeSlot {
             value: None,
+            images: Vec::new(),
             status: None,
             silent: false,
             publisher: None,
@@ -225,6 +230,8 @@ impl FakeWorld {
             ]),
         );
         w.set(ServiceId::Workspaces, sample_workspaces(1));
+        w.lock().slots.entry(ServiceId::Workspaces).or_default().images =
+            SAMPLE_APPS.iter().flat_map(|(key, rgb)| sample_icons(key, *rgb)).collect();
         w.set(ServiceId::Microphone, av::sample_microphone());
         w.set(ServiceId::Power, av::sample_power());
         w.set(ServiceId::Bluetooth, bluetooth::sample());
@@ -263,6 +270,36 @@ pub fn sample_system(n: u64) -> Value {
     ])
 }
 
+/// The sample's programs: image key and colour of the icon.
+const SAMPLE_APPS: [(&str, [u8; 3]); 3] = [
+    ("rsb-image:workspaces/sample-mail", [64, 132, 246]),
+    ("rsb-image:workspaces/sample-notes", [245, 166, 35]),
+    ("rsb-image:workspaces/sample-code", [18, 18, 20]),
+];
+
+/// The icon as the real service sends it: plain, and for either kind of bar.
+fn sample_icons(key: &str, rgb: [u8; 3]) -> Vec<(String, RgbaImage)> {
+    let icon = sample_icon(rgb);
+    let mut out: Vec<_> = FOR_BARS.iter().map(|(s, dark)| (format!("{key}{s}"), for_bar(&icon, *dark))).collect();
+    out.push((key.to_string(), icon));
+    out
+}
+
+/// A made-up program icon: a rounded square with a light dot, 32 x 32.
+fn sample_icon(rgb: [u8; 3]) -> RgbaImage {
+    const SIDE: i32 = 32;
+    let mut data = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for (y, x) in (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| (y, x))) {
+        // Distance past the corner circles' centres, 2 px in from the edge, radius 7.
+        let past = |v: i32| (9 - v).max(v - (SIDE - 10)).max(0);
+        let inside = past(x).pow(2) + past(y).pow(2) <= 49;
+        let dot = (2 * x - SIDE + 1).pow(2) + (2 * y - SIDE + 1).pow(2) <= 13 * 13;
+        let [r, g, b] = if dot { [255; 3] } else { rgb };
+        data.extend(if inside { [r, g, b, 255] } else { [0; 4] });
+    }
+    RgbaImage::new(SIDE as u32, SIDE as u32, data).expect("the data fits the size")
+}
+
 /// Workspaces 1..=5 on one monitor; `focused` is the 0-based focused one.
 fn sample_workspaces(focused: usize) -> Value {
     let list = (0..5)
@@ -275,6 +312,10 @@ fn sample_workspaces(focused: usize) -> Value {
                 ("visible", Value::Bool(i == focused)),
                 ("has_windows", Value::Bool(i < 3)),
                 ("window_count", Value::Int(if i < 3 { i as i64 + 1 } else { 0 })),
+                (
+                    "apps",
+                    Value::List(SAMPLE_APPS.iter().take(if i < 3 { i + 1 } else { 0 }).map(|a| text(a.0)).collect()),
+                ),
             ])
         })
         .collect();
@@ -375,6 +416,11 @@ impl Service for FakeService {
         slot.publisher = Some(out);
         if let Some(from) = system_from {
             slot.value = Some(sample_system(from.elapsed().as_secs()));
+        }
+        for (key, image) in &slot.images {
+            if let Some(p) = &slot.publisher {
+                p.publish_image(key.as_str().into(), image.clone());
+            }
         }
         push(slot);
         Ok(())

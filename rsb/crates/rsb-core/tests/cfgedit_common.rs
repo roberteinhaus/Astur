@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Shared helpers of the edit engine tests: the shipped files as they were
 //! when the engine was written (copies under `fixtures/cfgedit`), a fake
 //! derivation for the accent, and the checks every plan must pass.
@@ -13,7 +14,8 @@ use serde_json::{Value, json};
 
 pub const TEMPLATE_BAR: &str = include_str!("fixtures/cfgedit/template.bar.toml");
 pub const TEMPLATE_CSS: &str = include_str!("fixtures/cfgedit/template.style.css");
-pub const PRESETS: [(&str, &str); 4] = [
+pub const PRESETS: [(&str, &str); 5] = [
+    ("soft", include_str!("fixtures/cfgedit/preset-soft.toml")),
     ("default", include_str!("fixtures/cfgedit/preset-default.toml")),
     ("fluent", include_str!("fixtures/cfgedit/preset-fluent.toml")),
     ("glass", include_str!("fixtures/cfgedit/preset-glass.toml")),

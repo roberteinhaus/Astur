@@ -1,0 +1,83 @@
+# soft: quiet rounded capsules. Workspaces with the icons of their programs and
+# the media control on the left, the clock and the date around the button of the
+# panel, the PC's state on the right. Keys you leave out of your own bar.toml
+# come from here.
+# Added by Robert Einhaus in 2026 (fork of Page011/Astur).
+
+[[bar]]
+name = "main"
+monitors = "*"
+position = "top"
+height = 34
+floating = false
+reserve = true
+fullscreen = "below"
+left = ["workspaces", "media"]
+center = ["clock", "dashboard", "date"]
+center_on = "dashboard"
+right = ["cpu", "memory", "volume", "network", "battery", "power"]
+
+[widget.workspaces]
+icons = 4
+
+[widget.media]
+format = "{title} - {artist}"
+max_width = 260
+hide = "idle"
+icon = "app"
+popup = true
+
+[widget.clock]
+format = "HH:mm"
+alt_format = ""
+hover_format = "HH:mm:ss"
+
+[widget.date]
+format = "ddd d MMM"
+hover_format = "dddd d MMMM, yyyy"
+popup = true
+
+[widget.volume]
+popup = true
+
+[widget.network]
+popup = true
+
+[widget.battery]
+hover_format = "{time}"
+unknown = "--:--"
+
+[about]
+title = "Soft"
+description = "Quiet rounded capsules, with the programs of each workspace as icons."
+schemes = ["dark", "light"]
+tune = [{ var = "accent", label = "Accent" }, { var = "fg", label = "Text" }, { var = "seg", label = "Capsules" }, { var = "panel", label = "Panels" }]
+
+[about.contrast]
+text = [
+    "fg on seg hover press raised raised-hover",
+    "fg on panel card row row-hover row-press row-selected input",
+    "fg on row+audio-fill row+audio-fill-hover row+audio-fill-drag",
+    "muted on seg hover panel card row",
+    "accent-text on seg raised raised-hover row-selected row-connected row-connected-on row",
+    "warn on seg",
+    "accent-fg on accent accent-hover accent-press",
+    "placeholder on input panel",
+    "error on seg row card",
+]
+icon = [
+    "accent-text on seg hover press tile-hover tile-press panel row",
+    "dim on row panel",
+    "muted on card",
+    "fg on icon-hover icon-press panel power-fill-1",
+    "power-icon-hover on power-tile power-tile-press",
+]
+line = ["accent-line on seg panel row-selected card power-fill-1"]
+decorative = [
+    "overlay-dim",
+    "overlay-dim-blur",
+    "lock-curtain",
+    "scrollbar-thumb",
+    "row-tint",
+    "edge",
+]
