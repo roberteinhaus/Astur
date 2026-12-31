@@ -438,7 +438,9 @@ warning is made after registration, so it knows every registered family.
   thread never gets the pixels. When the media service's `art` changes, the
   old `rsb-image:media/<n>` key is dropped from the renderer by exact key
   (`media/1` leaves `media/10` alone). `App::remove_app_images` drops every
-  `rsb-image:apps/` picture once no open popup uses them.
+  `rsb-image:apps/` picture once no open popup uses them. Both paths also
+  discard the image sizes in every bar and popup, even if the renderer
+  already evicted the pixels.
 
 ## Sandbox and permissions
 

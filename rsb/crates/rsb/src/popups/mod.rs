@@ -329,6 +329,12 @@ impl Popups {
         }
     }
 
+    pub fn forget_image_size(&mut self, key: &str) {
+        for m in &mut self.managed {
+            m.scene.forget_image_size(key);
+        }
+    }
+
     pub fn image_failed(&mut self, key: &str) {
         for m in &mut self.managed {
             m.scene.image_failed(key);
