@@ -15,16 +15,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use astur_config::{
-    apply_updates, chord_label, color_to_hex, compile_keys, config_path, default_config_text,
-    default_navbar_text, disk_root, format_chord, format_clock, format_date, format_hotkeys,
-    format_launcher_entries, format_system_actions, format_window_rules, gap_entry, gaps_text,
-    key_to_vk, layout_step, parse_chord, parse_gaps, parse_hotkeys, parse_into,
-    parse_launcher_entries, parse_pair, parse_system_actions, parse_window_rules, pin_theme_color,
-    set_conf_key, text_on, vk_to_key, workspace_label, write_atomic, Action, BarPreset, BarRoles,
-    BindIssue, Config, HotkeyDef, LauncherEntry, Level, MainKey, StatusBar, SystemAction,
-    WindowRule, BAR_ACTIONS, BAR_CLICK_DEFAULTS, BAR_CLICK_WIDGETS, BAR_DARK, BAR_LIGHT,
-    BAR_PRESETS, BAR_WIDGETS, DEFAULT_FOCUSED_BORDER, LAYOUTS, MAX_WORKSPACES, MOD_ALT, MOD_CTRL,
-    MOD_HYPER, MOD_SHIFT, MOD_WIN, PALETTES, SWATCH_NAMES,
+    action_info, apply_updates, chord_label, color_to_hex, compile_keys, config_path,
+    default_config_text, default_navbar_text, disk_root, format_chord, format_clock, format_date,
+    format_hotkeys, format_launcher_entries, format_system_actions, format_window_rules, gap_entry,
+    gaps_text, key_to_vk, layout_step, mouse_shortcuts, parse_chord, parse_gaps, parse_hotkeys,
+    parse_into, parse_launcher_entries, parse_pair, parse_system_actions, parse_window_rules,
+    pin_theme_color, set_conf_key, shortcut_sheet, text_on, vk_to_key, workspace_label,
+    write_atomic, Action, Arg, BarPreset, BarRoles, BindIssue, Config, HotkeyDef, LauncherEntry,
+    Level, MainKey, StatusBar, SystemAction, WindowRule, ACTIONS, BAR_ACTIONS, BAR_CLICK_DEFAULTS,
+    BAR_CLICK_WIDGETS, BAR_DARK, BAR_LIGHT, BAR_PRESETS, BAR_WIDGETS, DEFAULT_FOCUSED_BORDER,
+    LAYOUTS, MAX_WORKSPACES, MOD_ALT, MOD_CTRL, MOD_HYPER, MOD_SHIFT, MOD_WIN, PALETTES,
+    SWATCH_NAMES,
 };
 use eframe::egui::{
     self, Align, Color32, CornerRadius, FontFamily, FontId, Layout, Margin, RichText, Sense,
@@ -227,7 +228,7 @@ impl Mirrors {
 #[derive(Clone, PartialEq, Default, Debug)]
 struct Rows {
     /// The 13 single-key binds in `BINDS` order; "" = cleared (not written).
-    keys: [String; 14],
+    keys: [String; 16],
     /// One per workspace, also past `workspaces`: those keep what the file
     /// sets for workspaces not shown, for when the count goes back up.
     ws: Vec<WsRow>,
@@ -1444,7 +1445,7 @@ impl App {
             note(ui, &format!("Hold {name} and press the key shown. To change a shortcut, click its key and press the new one ({held} is added for you). Esc cancels, Backspace clears."));
         }
         section(ui, f, "Windows");
-        for (i, &meta) in BINDS.iter().enumerate().take(10) {
+        for (i, &meta) in BINDS.iter().enumerate().take(12) {
             let k = (&mut m.rows.keys[i], dm.rows.keys[i].as_str());
             let n = notes(&issues, |x| BIND_ACTIONS[i].contains(&x.action));
             keys |= key_row(ui, f, meta, k, live[i], (&held, &n), i);
@@ -1549,7 +1550,7 @@ impl App {
                 &d.browser,
             );
             section(ui, f, "Scrolling layout keys");
-            for (i, &meta) in BINDS.iter().enumerate().skip(10) {
+            for (i, &meta) in BINDS.iter().enumerate().skip(12) {
                 let k = (&mut m.rows.keys[i], dm.rows.keys[i].as_str());
                 let n = notes(&issues, |x| BIND_ACTIONS[i].contains(&x.action));
                 keys |= key_row(ui, f, meta, k, live[i], (&held, &n), i);
@@ -1581,7 +1582,7 @@ impl App {
                     .num_columns(2)
                     .spacing([24.0, 6.0])
                     .show(ui, |ui| {
-                        for (keys, what) in mouse(c) {
+                        for (keys, what) in mouse_shortcuts(c) {
                             ui.label(RichText::new(keys).family(semibold()));
                             ui.label(RichText::new(what).color(sub(ui)));
                             ui.end_row();
@@ -3172,7 +3173,7 @@ impl App {
         toggle(
             ui,
             f,
-            ("Remember workspaces and launcher history", "After a restart, each monitor returns to its workspace and the launcher keeps its recent items.", "persist_state"),
+            ("Remember workspaces and launcher history", "When Astur starts again, after an update for example, every open window is back on its workspace, and the launcher keeps its recent items.", "persist_state"),
             &mut c.persist_state,
             d.persist_state,
         );
@@ -3548,7 +3549,7 @@ impl App {
 type Meta<'a> = (&'a str, &'a str, &'a str);
 
 /// The 13 single-key bindings, in `Mirrors::keys` order.
-const BINDS: [Meta<'static>; 14] = [
+const BINDS: [Meta<'static>; 16] = [
     ("Focus next window", "With Shift too it swaps the window forward instead.", "key_focus_next"),
     ("Focus previous window", "With Shift too it swaps the window backward.", "key_focus_prev"),
     ("Make the main window smaller", "Main + side: a narrower main window. Spiral: a smaller first split. Scrolling: a narrower column (with Shift: a shorter window). Mosaic: the window 10% smaller.", "key_shrink_master"),
@@ -3557,6 +3558,8 @@ const BINDS: [Meta<'static>; 14] = [
     ("Turn tiling on or off", "Off leaves every window floating, as on plain Windows; workspaces keep working.", "key_toggle_tiling"),
     ("Float or tile the window", "Lifts the active window out of the tiling so you can place it yourself, or puts it back. It floats again where it last did.", "key_toggle_float"),
     ("Fill the workspace", "The active window covers the others, with the gaps kept, as if it were alone. Again: back to its place.", "key_toggle_fullscreen"),
+    ("Pin the window", "It floats on top and stays on the screen on every workspace, for a call or a video. Again: back to normal.", "key_toggle_pin"),
+    ("Show the shortcuts", "An overview of every shortcut, until the next key or click.", "key_show_keys"),
     ("Close the window", "", "key_close_window"),
     ("Cycle layout", "Steps this workspace through the layouts. With Shift: back. A workspace key on the same key keeps it.", "key_cycle_layout"),
     ("Cycle column width", "Scrolling: steps the column through its widths. With Shift: the window's height.", "key_cycle_width"),
@@ -3565,9 +3568,9 @@ const BINDS: [Meta<'static>; 14] = [
     ("Pull into the right column", "Scrolling: stacks the window into the column on its right. If it already shares a column, it gets its own instead.", "key_consume_right"),
 ];
 
-/// What each of the 14 binds runs, alone and with Shift (compile_keys'
+/// What each of the 16 binds runs, alone and with Shift (compile_keys'
 /// built-ins), to find its notes among compile_keys' issues.
-const BIND_ACTIONS: [[Action; 2]; 14] = {
+const BIND_ACTIONS: [[Action; 2]; 16] = {
     use Action::*;
     [
         [FocusNext, SwapNext],
@@ -3578,6 +3581,8 @@ const BIND_ACTIONS: [[Action; 2]; 14] = {
         [ToggleTiling, ToggleTabbed],
         [ToggleFloat, ToggleFloat],
         [ToggleFullscreen, ToggleFullscreen],
+        [TogglePin, TogglePin],
+        [ShowKeys, ShowKeys],
         [CloseWindow, CloseWindow],
         [NextLayout, PreviousLayout],
         [CycleWidth, CycleHeight],
@@ -5407,23 +5412,6 @@ fn fixed(c: &Config) -> Vec<(String, &'static str, &'static [Action])> {
     v
 }
 
-fn mouse(c: &Config) -> Vec<(String, &'static str)> {
-    let m = mk(c);
-    vec![
-        (format!("{m}left-drag"), "Move a window"),
-        (format!("{m}right-drag"), "Resize from the nearest corner"),
-        (
-            format!("{m}wheel"),
-            "Scrolling layouts: scroll the columns or rows (with Shift: take the window along)",
-        ),
-        (
-            "Wheel over the bar".into(),
-            "Previous / next workspace (Status bar > Behaviour)",
-        ),
-        ("Click a workspace on the bar".into(), "Switch to it"),
-    ]
-}
-
 /// COLORREF (0x00BBGGRR) colour button.
 fn color_button(ui: &mut Ui, c: &mut u32) {
     let mut rgb = [*c as u8, (*c >> 8) as u8, (*c >> 16) as u8];
@@ -6034,111 +6022,6 @@ fn opacity_for_dim(pct: i32) -> f32 {
     1.0 - pct as f32 / 100.0
 }
 
-/// Argument an extra hotkey action takes.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Arg {
-    None,
-    Workspace,
-    Layout,
-    Command,
-}
-
-/// The actions an extra hotkey can run, as (name, label, argument): the
-/// WM's process_extra and scroll_action (astur main.rs), which this list
-/// must follow. Not in astur-config yet (the keybind engine's ACTIONS table).
-const ACTIONS: &[(&str, &str, Arg)] = &[
-    ("launch", "Run a command", Arg::Command),
-    ("switch_workspace", "Switch to workspace", Arg::Workspace),
-    (
-        "move_to_workspace",
-        "Move the window to workspace",
-        Arg::Workspace,
-    ),
-    ("layout", "Set this workspace's layout", Arg::Layout),
-    ("workspace_next", "Next workspace", Arg::None),
-    ("workspace_prev", "Previous workspace", Arg::None),
-    ("focus_next", "Focus next window", Arg::None),
-    ("focus_prev", "Focus previous window", Arg::None),
-    ("swap_next", "Swap with the next window", Arg::None),
-    ("swap_prev", "Swap with the previous window", Arg::None),
-    ("promote_master", "Make it the main window", Arg::None),
-    ("shrink_master", "Make the main window smaller", Arg::None),
-    ("grow_master", "Make the main window bigger", Arg::None),
-    ("toggle_tiling", "Turn tiling on or off", Arg::None),
-    ("toggle_float", "Float or tile the window", Arg::None),
-    (
-        "toggle_fullscreen",
-        "Fill the workspace with the window",
-        Arg::None,
-    ),
-    ("close", "Close the window", Arg::None),
-    ("terminal", "Open the terminal", Arg::None),
-    ("browser", "Open the browser", Arg::None),
-    ("scratchpad", "Show or hide the scratchpad", Arg::None),
-    ("launcher", "Open the launcher", Arg::None),
-    ("system_menu", "Open the power menu", Arg::None),
-    ("reload", "Reload the config", Arg::None),
-    (
-        "focus_column_left",
-        "Scrolling: focus the column on the left",
-        Arg::None,
-    ),
-    (
-        "focus_column_right",
-        "Scrolling: focus the column on the right",
-        Arg::None,
-    ),
-    (
-        "move_column_left",
-        "Scrolling: move the column left",
-        Arg::None,
-    ),
-    (
-        "move_column_right",
-        "Scrolling: move the column right",
-        Arg::None,
-    ),
-    (
-        "cycle_width",
-        "Scrolling: cycle the column width",
-        Arg::None,
-    ),
-    (
-        "cycle_height",
-        "Scrolling: cycle the window height",
-        Arg::None,
-    ),
-    ("center_column", "Scrolling: centre the column", Arg::None),
-    (
-        "consume_left",
-        "Scrolling: pull into the left column",
-        Arg::None,
-    ),
-    (
-        "consume_right",
-        "Scrolling: pull into the right column",
-        Arg::None,
-    ),
-    (
-        "toggle_tabbed",
-        "Scrolling: tabbed column on or off",
-        Arg::None,
-    ),
-    ("maximize_column", "Scrolling: full-width column", Arg::None),
-    ("first_column", "Scrolling: first column", Arg::None),
-    ("last_column", "Scrolling: last column", Arg::None),
-];
-
-/// An action by name, old spellings the WM also takes included.
-fn action_info(name: &str) -> Option<&'static (&'static str, &'static str, Arg)> {
-    let name = match name {
-        "close_window" => "close",
-        "command" => "launch",
-        n => n,
-    };
-    ACTIONS.iter().find(|a| a.0 == name)
-}
-
 /// How a key name is shown: "`" for GRAVE, "Space" for SPACE.
 fn key_label(name: &str) -> String {
     key_to_vk(name).map_or_else(|| name.trim().to_ascii_uppercase(), vk_to_key)
@@ -6183,62 +6066,19 @@ fn oem_glyphs(name: &str) -> Option<&'static str> {
     })
 }
 
-/// Every shortcut as plain text ("Copy cheat sheet"): compile_keys' binds,
-/// so it lists exactly what Astur binds, on whichever Astur key.
+/// Every shortcut as plain text ("Copy cheat sheet"), as `shortcut_sheet`
+/// lists them: what Astur's own overview (Alt+F1) shows.
 fn cheat_sheet(c: &Config) -> String {
-    use Action::*;
-    let binds = compile_keys(c).binds;
     let mut lines = vec![format!("Astur shortcuts (hold {})", c.main_key.label())];
-    let mut seen = Vec::new();
-    for (title, group) in [
-        ("Windows and layout", 0),
-        ("Workspaces (with Shift: take the window along)", 1),
-        ("Custom", 2),
-    ] {
-        let mut rows = Vec::new();
-        for b in &binds {
-            let g = match b.action {
-                SwitchWorkspace | MoveToWorkspace => 1,
-                Extra => 2,
-                _ => 0,
-            };
-            let shown = b.action != SwitchWorkspace || usize::from(b.arg) < c.workspaces;
-            // Under Left Alt a key also answers with Ctrl held: listed once.
-            if g != group
-                || b.action == MoveToWorkspace
-                || !shown
-                || seen.contains(&(b.action, b.arg))
-            {
-                continue;
-            }
-            seen.push((b.action, b.arg));
-            let i = usize::from(b.arg);
-            let what = match b.action {
-                SwitchWorkspace => {
-                    let name = c.workspace_names.get(i).filter(|n| !n.is_empty());
-                    let name = name.map_or(String::new(), |n| format!(" ({n})"));
-                    format!("Workspace {}{name}", i + 1)
-                }
-                Extra => c.extra_hotkeys.get(i).map_or_else(String::new, |h| {
-                    let what = action_info(&h.action).map_or(h.action.as_str(), |a| a.1);
-                    format!("{what} {}", h.argument).trim_end().to_string()
-                }),
-                a => a.label().to_string(),
-            };
-            rows.push(format!("  {}  {what}", chord_label(b.mods, b.vk)));
-        }
-        if !rows.is_empty() {
-            lines.extend([String::new(), title.to_string()]);
-            lines.extend(rows);
-        }
+    for (title, rows) in shortcut_sheet(c) {
+        lines.extend([String::new(), title.to_string()]);
+        lines.extend(rows.iter().map(|(keys, what)| format!("  {keys}  {what}")));
     }
-    lines.extend([String::new(), "Mouse".to_string()]);
-    lines.extend(mouse(c).iter().map(|(k, what)| format!("  {k}  {what}")));
     lines.join("\n") + "\n"
 }
 
-/// The 14 single-key binds' VK codes, in `BINDS` order.
-fn binds(c: &Config) -> [u32; 14] {
+/// The 16 single-key binds' VK codes, in `BINDS` order.
+fn binds(c: &Config) -> [u32; 16] {
     [
         c.key_focus_next,
         c.key_focus_prev,
@@ -6248,6 +6088,8 @@ fn binds(c: &Config) -> [u32; 14] {
         c.key_toggle_tiling,
         c.key_toggle_float,
         c.key_toggle_fullscreen,
+        c.key_toggle_pin,
+        c.key_show_keys,
         c.key_close_window,
         c.key_cycle_layout,
         c.key_cycle_width,
@@ -6257,7 +6099,7 @@ fn binds(c: &Config) -> [u32; 14] {
     ]
 }
 
-fn binds_mut(c: &mut Config) -> [&mut u32; 14] {
+fn binds_mut(c: &mut Config) -> [&mut u32; 16] {
     [
         &mut c.key_focus_next,
         &mut c.key_focus_prev,
@@ -6267,6 +6109,8 @@ fn binds_mut(c: &mut Config) -> [&mut u32; 14] {
         &mut c.key_toggle_tiling,
         &mut c.key_toggle_float,
         &mut c.key_toggle_fullscreen,
+        &mut c.key_toggle_pin,
+        &mut c.key_show_keys,
         &mut c.key_close_window,
         &mut c.key_cycle_layout,
         &mut c.key_cycle_width,
@@ -6575,7 +6419,7 @@ fn ws_problems(rows: &[WsRow], count: usize) -> Vec<Option<String>> {
 
 // The tables into the Config, each only while every row in it is valid.
 
-fn fold_keys(keys: &[String; 14], c: &mut Config) {
+fn fold_keys(keys: &[String; 16], c: &mut Config) {
     for (slot, k) in binds_mut(c).into_iter().zip(keys) {
         if let Some(vk) = key_to_vk(k) {
             *slot = vk;
@@ -6993,6 +6837,8 @@ fn conf_pairs(c: &Config) -> (Pairs, Pairs) {
         ("key_toggle_tiling", vk_to_key(c.key_toggle_tiling)),
         ("key_toggle_float", vk_to_key(c.key_toggle_float)),
         ("key_toggle_fullscreen", vk_to_key(c.key_toggle_fullscreen)),
+        ("key_toggle_pin", vk_to_key(c.key_toggle_pin)),
+        ("key_show_keys", vk_to_key(c.key_show_keys)),
         ("key_close_window", vk_to_key(c.key_close_window)),
         ("key_cycle_layout", vk_to_key(c.key_cycle_layout)),
         ("key_cycle_width", vk_to_key(c.key_cycle_width)),
@@ -11069,6 +10915,8 @@ fn tips(c: &Config) -> Vec<(String, &'static str)> {
     v.push((float, "Float the window, or tile it again"));
     let full = format!("{m}{}", k(c.key_toggle_fullscreen));
     v.push((full, "Fill the workspace with the window, and back"));
+    let keys = format!("{m}{}", k(c.key_show_keys));
+    v.push((keys, "Show every shortcut"));
     v.push((format!("{m}{}", k(c.key_close_window)), "Close the window"));
     if c.system_menu_enabled {
         v.push((
@@ -13142,7 +12990,7 @@ key_close_window = F4
             c.main_key = k;
             assert_eq!(mk(&c), prefix);
             assert_eq!(fixed(&c)[4].0, format!("{prefix}Space"));
-            assert_eq!(mouse(&c)[0].0, format!("{prefix}left-drag"));
+            assert_eq!(mouse_shortcuts(&c)[0].0, format!("{prefix}left-drag"));
         }
         assert_eq!(held(&c), "Caps Lock");
         assert!(fixed(&c).iter().all(|f| f.0 != "Alt+Tab"));

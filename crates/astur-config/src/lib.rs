@@ -240,6 +240,8 @@ pub struct Config {
     pub key_toggle_tiling: u32,  // Alt+<key> toggle tiling on/off (default G)
     pub key_toggle_float: u32,   // Alt+<key> toggle floating for focused window (default T)
     pub key_toggle_fullscreen: u32, // Alt+<key> focused window over the whole workspace (default F)
+    pub key_toggle_pin: u32,     // Alt+<key> focused window on top on every workspace (default P)
+    pub key_show_keys: u32,      // Alt+<key> an overview of every shortcut (default F1)
     pub key_close_window: u32,   // Alt+<key> close the focused window (default W)
     pub key_cycle_width: u32,    // Alt+<key> scrolling: cycle width, +Shift height (default R)
     pub key_center_column: u32,  // Alt+<key> scrolling: centre focused column (default C)
@@ -1410,6 +1412,8 @@ impl Config {
             key_toggle_tiling: 0x47,     // G
             key_toggle_float: 0x54,      // T
             key_toggle_fullscreen: 0x46, // F
+            key_toggle_pin: 0x50,        // P
+            key_show_keys: 0x70,         // F1
             key_close_window: 0x57,      // W
             key_cycle_width: 0x52,       // R
             key_center_column: 0x43,     // C
@@ -2271,6 +2275,11 @@ key_cycle_layout = Y
 # any other key on F keeps it (a config from before 4.0 floats windows with F:
 # set key_toggle_float = T and key_toggle_tiling = G for today's defaults).
 key_toggle_fullscreen = F
+# Alt+P: the focused window floats on top and stays on the screen on every
+# workspace of its monitor, and back. Alt+F1: every shortcut at a glance. Both
+# bound last, too.
+key_toggle_pin = P
+key_show_keys = F1
 # ============================================================================
 ";
 
@@ -3760,6 +3769,16 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                     c.key_toggle_fullscreen = k;
                 }
             }
+            "key_toggle_pin" => {
+                if let Some(k) = key_to_vk(v) {
+                    c.key_toggle_pin = k;
+                }
+            }
+            "key_show_keys" => {
+                if let Some(k) = key_to_vk(v) {
+                    c.key_show_keys = k;
+                }
+            }
             "key_close_window" => {
                 if let Some(k) = key_to_vk(v) {
                     c.key_close_window = k;
@@ -4294,6 +4313,8 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
         key_toggle_tiling,
         key_toggle_float,
         key_toggle_fullscreen,
+        key_toggle_pin,
+        key_show_keys,
         key_close_window,
         key_cycle_width,
         key_center_column,
@@ -4426,7 +4447,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
     diff!(live: key_shrink_master, key_grow_master, key_promote_master);
     diff!(live: key_toggle_tiling, key_toggle_float, key_toggle_fullscreen, key_close_window);
     diff!(live: key_cycle_width, key_center_column, key_consume_left, key_consume_right);
-    diff!(live: key_cycle_layout, main_key);
+    diff!(live: key_cycle_layout, key_toggle_pin, key_show_keys, main_key);
     // Fail-safe: a difference none of the above caught (a field compared in
     // the wrong place, a PartialEq quirk) must still apply, so do it all.
     if g.is_empty() && old != new {
@@ -4637,6 +4658,8 @@ pub enum Action {
     ToggleTabbed,
     ToggleFloat,
     ToggleFullscreen,
+    TogglePin,
+    ShowKeys,
     CloseWindow,
     CycleWidth,
     CycleHeight,
@@ -4667,7 +4690,7 @@ pub enum Action {
 impl Action {
     /// Every action in declaration order (`ALL[a as usize] == a`), which is
     /// how a table entry stores it.
-    pub const ALL: [Action; 40] = {
+    pub const ALL: [Action; 42] = {
         use Action::*;
         [
             Launcher,
@@ -4685,6 +4708,8 @@ impl Action {
             ToggleTabbed,
             ToggleFloat,
             ToggleFullscreen,
+            TogglePin,
+            ShowKeys,
             CloseWindow,
             CycleWidth,
             CycleHeight,
@@ -4732,6 +4757,8 @@ impl Action {
             ToggleTabbed => "Stack or tab the column",
             ToggleFloat => "Float or tile the window",
             ToggleFullscreen => "Fill the workspace with the window",
+            TogglePin => "Pin the window on every workspace",
+            ShowKeys => "Show every shortcut",
             CloseWindow => "Close the window",
             CycleWidth => "Change the column width",
             CycleHeight => "Change the window height",
@@ -4759,6 +4786,117 @@ impl Action {
             Extra => "Custom shortcut",
         }
     }
+}
+
+/// Argument an extra hotkey action takes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Arg {
+    None,
+    Workspace,
+    Layout,
+    Command,
+}
+
+/// The actions an extra hotkey can run, as (name, label, argument): the
+/// WM's run_action and scroll_action (astur main.rs), which this list must
+/// follow.
+pub const ACTIONS: &[(&str, &str, Arg)] = &[
+    ("launch", "Run a command", Arg::Command),
+    ("switch_workspace", "Switch to workspace", Arg::Workspace),
+    (
+        "move_to_workspace",
+        "Move the window to workspace",
+        Arg::Workspace,
+    ),
+    ("layout", "Set this workspace's layout", Arg::Layout),
+    ("workspace_next", "Next workspace", Arg::None),
+    ("workspace_prev", "Previous workspace", Arg::None),
+    ("focus_next", "Focus next window", Arg::None),
+    ("focus_prev", "Focus previous window", Arg::None),
+    ("swap_next", "Swap with the next window", Arg::None),
+    ("swap_prev", "Swap with the previous window", Arg::None),
+    ("promote_master", "Make it the main window", Arg::None),
+    ("shrink_master", "Make the main window smaller", Arg::None),
+    ("grow_master", "Make the main window bigger", Arg::None),
+    ("toggle_tiling", "Turn tiling on or off", Arg::None),
+    ("toggle_float", "Float or tile the window", Arg::None),
+    (
+        "toggle_fullscreen",
+        "Fill the workspace with the window",
+        Arg::None,
+    ),
+    (
+        "toggle_pin",
+        "Pin the window: on top, on every workspace",
+        Arg::None,
+    ),
+    ("show_keys", "Show every shortcut", Arg::None),
+    ("close", "Close the window", Arg::None),
+    ("terminal", "Open the terminal", Arg::None),
+    ("browser", "Open the browser", Arg::None),
+    ("scratchpad", "Show or hide the scratchpad", Arg::None),
+    ("launcher", "Open the launcher", Arg::None),
+    ("system_menu", "Open the power menu", Arg::None),
+    ("reload", "Reload the config", Arg::None),
+    (
+        "focus_column_left",
+        "Scrolling: focus the column on the left",
+        Arg::None,
+    ),
+    (
+        "focus_column_right",
+        "Scrolling: focus the column on the right",
+        Arg::None,
+    ),
+    (
+        "move_column_left",
+        "Scrolling: move the column left",
+        Arg::None,
+    ),
+    (
+        "move_column_right",
+        "Scrolling: move the column right",
+        Arg::None,
+    ),
+    (
+        "cycle_width",
+        "Scrolling: cycle the column width",
+        Arg::None,
+    ),
+    (
+        "cycle_height",
+        "Scrolling: cycle the window height",
+        Arg::None,
+    ),
+    ("center_column", "Scrolling: centre the column", Arg::None),
+    (
+        "consume_left",
+        "Scrolling: pull into the left column",
+        Arg::None,
+    ),
+    (
+        "consume_right",
+        "Scrolling: pull into the right column",
+        Arg::None,
+    ),
+    (
+        "toggle_tabbed",
+        "Scrolling: tabbed column on or off",
+        Arg::None,
+    ),
+    ("maximize_column", "Scrolling: full-width column", Arg::None),
+    ("first_column", "Scrolling: first column", Arg::None),
+    ("last_column", "Scrolling: last column", Arg::None),
+];
+
+/// An action by name, old spellings the WM also takes included.
+pub fn action_info(name: &str) -> Option<&'static (&'static str, &'static str, Arg)> {
+    let name = match name {
+        "close_window" => "close",
+        "command" => "launch",
+        n => n,
+    };
+    ACTIONS.iter().find(|a| a.0 == name)
 }
 
 /// One hotkey: `mods` + `vk` runs `action` with `arg`.
@@ -4878,6 +5016,78 @@ pub fn chord_label(mods: u8, vk: u32) -> String {
         }
     }
     s + &vk_to_key(vk)
+}
+
+/// What the mouse does with the main key, and on the bar.
+pub fn mouse_shortcuts(c: &Config) -> Vec<(String, &'static str)> {
+    let m = chord_label(c.main_key.bits(), 0);
+    vec![
+        (format!("{m}left-drag"), "Move a window"),
+        (format!("{m}right-drag"), "Resize from the nearest corner"),
+        (
+            format!("{m}wheel"),
+            "Scroll a scrolling layout (Shift: with the window)",
+        ),
+        ("Wheel on the bar".into(), "Previous / next workspace"),
+        ("Click on the bar".into(), "Switch to that workspace"),
+    ]
+}
+
+/// Every shortcut of `c` for people, by section: compile_keys' binds, so it
+/// lists exactly what Astur binds, on whichever main key. The arrows are one row.
+pub fn shortcut_sheet(c: &Config) -> Vec<(&'static str, Vec<(String, String)>)> {
+    use Action::*;
+    let mut sections = [
+        ("Windows", Vec::new()),
+        ("Workspaces (with Shift: take the window along)", Vec::new()),
+        ("Scrolling layouts", Vec::new()),
+        ("Custom", Vec::new()),
+        ("Mouse", Vec::new()),
+    ];
+    let mut seen = Vec::new();
+    for b in compile_keys(c).binds {
+        // Under Left Alt a key also answers with Ctrl held: listed once.
+        let skip = b.action == MoveToWorkspace
+            || b.action == SwitchWorkspace && usize::from(b.arg) >= c.workspaces
+            || matches!(b.action, FocusUp | FocusRight | FocusDown)
+            || matches!(b.action, MoveUp | MoveRight | MoveDown)
+            || seen.contains(&(b.action, b.arg));
+        if skip {
+            continue;
+        }
+        seen.push((b.action, b.arg));
+        let i = usize::from(b.arg);
+        let arrows = format!("{}arrows", chord_label(b.mods, 0));
+        let (section, keys, what) = match b.action {
+            FocusLeft => (0, arrows, "Focus the window in that direction".into()),
+            MoveLeft => (0, arrows, "Move the window in that direction".into()),
+            SwitchWorkspace => {
+                let name = c.workspace_names.get(i).filter(|n| !n.is_empty());
+                let name = name.map_or(String::new(), |n| format!(" ({n})"));
+                let what = format!("Workspace {}{name}", i + 1);
+                (1, chord_label(b.mods, b.vk), what)
+            }
+            Extra => {
+                let what = c.extra_hotkeys.get(i).map_or_else(String::new, |h| {
+                    let what = action_info(&h.action).map_or(h.action.as_str(), |a| a.1);
+                    format!("{what} {}", h.argument).trim_end().to_string()
+                });
+                (3, chord_label(b.mods, b.vk), what)
+            }
+            a => {
+                let strip = matches!(a, ToggleTabbed | CycleWidth | CycleHeight | CenterColumn)
+                    || matches!(a, ConsumeLeft | ConsumeRight | FirstColumn | LastColumn)
+                    || matches!(a, MoveFirstColumn | MoveLastColumn);
+                let section = if strip { 2 } else { 0 };
+                (section, chord_label(b.mods, b.vk), a.label().to_string())
+            }
+        };
+        sections[section].1.push((keys, what));
+    }
+    let mouse = mouse_shortcuts(c).into_iter();
+    sections[4].1 = mouse.map(|(k, what)| (k, what.to_string())).collect();
+    let shown = |s: &(&str, Vec<_>)| !s.1.is_empty();
+    sections.into_iter().filter(shown).collect()
 }
 
 /// Why a chord can never work, if it can't.
@@ -5118,6 +5328,8 @@ pub fn grow_master_key(c: &Config) -> u32 {
         c.key_consume_right,
         c.key_cycle_layout,
         c.key_toggle_fullscreen,
+        c.key_toggle_pin,
+        c.key_show_keys,
     ];
     let extra_on_o = c.extra_hotkeys.iter().any(|h| {
         (h.action != "scratchpad" || c.scratchpad_enabled)
@@ -5201,6 +5413,9 @@ pub fn compile_keys(c: &Config) -> Keymap {
     k.put_builtin(c, c.key_cycle_layout, NextLayout, Some(PreviousLayout));
     // New in 4.0.0, the same way: F floated windows before.
     k.put_builtin(c, c.key_toggle_fullscreen, ToggleFullscreen, None);
+    // New in 4.1.0.
+    k.put_builtin(c, c.key_toggle_pin, TogglePin, None);
+    k.put_builtin(c, c.key_show_keys, ShowKeys, None);
     k
 }
 
