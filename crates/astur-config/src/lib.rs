@@ -140,6 +140,10 @@ pub struct Config {
     pub media_enabled: bool,
     pub ipc_enabled: bool,
     pub ipc_pipe: String,
+    /// Which workspaces each monitor has with two / three connected (shared
+    /// mode, `workspaces_on`); empty = spread evenly.
+    pub workspaces_2_monitors: String,
+    pub workspaces_3_monitors: String,
     /// A workspace key pressed on its own workspace goes back to the one before.
     pub workspace_back_and_forth: bool,
     /// GlazeWM-compatible workspace API for YASB, bound to IPv4 loopback only.
@@ -1235,6 +1239,8 @@ impl Config {
             master_ratio: 0.55,
             workspaces: 10,
             workspace_keys: parse_keys("1 2 3 4 5 6 7 8 9 0"),
+            workspaces_2_monitors: String::new(),
+            workspaces_3_monitors: String::new(),
             workspace_back_and_forth: true,
             workspace_names: vec![
                 "Web".into(),
@@ -1556,6 +1562,56 @@ impl Config {
         }
     }
 
+    /// The workspaces (0-based numbers, ascending) of each of `monitors`
+    /// screens, left to right, the main one at `primary`. Every workspace is on
+    /// exactly one of them in shared mode, and no screen is left without: one
+    /// that got none has a spare numbered past the last.
+    pub fn workspaces_on(&self, monitors: usize, primary: usize) -> Vec<Vec<usize>> {
+        let total = self.workspaces;
+        if self.per_monitor {
+            return vec![(0..total).collect(); monitors];
+        }
+        let spec = match monitors {
+            2 => self.workspaces_2_monitors.trim(),
+            3 => self.workspaces_3_monitors.trim(),
+            _ => "",
+        };
+        // Where each workspace is; first come, first served.
+        let mut owner: Vec<Option<usize>> = vec![None; total];
+        if spec.is_empty() {
+            for (i, o) in owner.iter_mut().enumerate() {
+                *o = Some((primary + i) % monitors.max(1));
+            }
+        } else {
+            let main = |entry: &str| entry.trim_start().starts_with("main");
+            let marked = spec.split(',').any(main);
+            let mut others = (0..monitors).filter(|&m| !(marked && m == primary));
+            for entry in spec.split(',') {
+                let at = if main(entry) {
+                    Some(primary)
+                } else {
+                    others.next()
+                };
+                for i in workspace_numbers(entry, total) {
+                    owner[i] = owner[i].or(at);
+                }
+            }
+        }
+        let mut spare = total..;
+        (0..monitors)
+            .map(|m| {
+                let own: Vec<usize> = (0..total)
+                    .filter(|&i| owner[i].unwrap_or(primary) == m)
+                    .collect();
+                if own.is_empty() {
+                    spare.next().into_iter().collect()
+                } else {
+                    own
+                }
+            })
+            .collect()
+    }
+
     /// `outer_gap` per edge: top, right, bottom, left, each 0..=500 as
     /// `parse_gaps` (a Settings draft can raise the base past an edge's room).
     pub fn outer_gaps(&self) -> [i32; 4] {
@@ -1676,7 +1732,8 @@ const DEFAULT_CONFIG: &str = "\
 #   shared      = workspaces are numbered globally, starting from your MAIN
 #                 (primary) monitor and rotating outward. With 3 monitors,
 #                 ws1 = main monitor, ws2 = next, ws3 = next, ws4 = main (its
-#                 2nd workspace), and so on. The workspace key jumps focus to
+#                 2nd workspace), and so on, unless workspaces_N_monitors
+#                 below says otherwise. The workspace key jumps focus to
 #                 whichever monitor owns that workspace.
 #   per_monitor = each monitor has its own independent workspaces 1..N
 #                 (GlazeWM style). The workspace key switches the workspace on
@@ -1692,6 +1749,19 @@ workspace_mode = shared
 # workspace with no key is still reached by its bar pill, IPC `switch N`
 # (ipc_enabled) or an extra_hotkeys switch_workspace chord.
 workspaces = 10
+
+# Shared mode: which workspaces each monitor has, for a desk with two and one
+# with three monitors. Monitors from left to right, separated by commas; `main`
+# marks the main monitor, wherever it stands, and the others are then taken from
+# left to right. Workspaces you leave out are on the main monitor. Example, 1-2
+# left, 3-8 on the main one, 9-10 right, and 9-10 beside it with only two:
+#   workspaces_3_monitors = 1-2, main 3-8, 9-10
+#   workspaces_2_monitors = main 1-8, 9-10
+# Plug a monitor in or out and the workspaces move, each with its windows; one
+# monitor alone has them all. A monitor that gets none shows a spare workspace
+# without a key. Empty (and with four or more monitors) = spread evenly.
+workspaces_2_monitors =
+workspaces_3_monitors =
 
 # Keys (with LEFT ALT) that select workspaces 1, 2, 3, ... in order. Add Shift
 # to MOVE the focused window to that workspace instead. Avoid the fixed binds
@@ -2859,6 +2929,25 @@ fn parse_widget_colors(v: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The 0-based workspaces a `workspaces_N_monitors` entry lists: numbers and
+/// ranges, `1-3 7`. 0 is 10, like its key. Anything else is skipped.
+fn workspace_numbers(entry: &str, total: usize) -> Vec<usize> {
+    let number = |s: &str| match s.parse::<usize>() {
+        Ok(0) => Some(10),
+        n => n.ok(),
+    };
+    entry
+        .split_whitespace()
+        .filter_map(|word| {
+            let (a, b) = word.split_once('-').unwrap_or((word, word));
+            Some(number(a)?..=number(b)?.min(total))
+        })
+        .flatten()
+        .filter(|n| (1..=total).contains(n))
+        .map(|n| n - 1)
+        .collect()
+}
+
 /// NaN survives clamping and makes an unchanged config compare unequal.
 fn parse_fraction(s: &str) -> Option<f32> {
     s.trim().parse::<f32>().ok().filter(|n| !n.is_nan())
@@ -3293,6 +3382,8 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                     c.workspaces = n.clamp(1, MAX_WORKSPACES);
                 }
             }
+            "workspaces_2_monitors" => c.workspaces_2_monitors = v.to_string(),
+            "workspaces_3_monitors" => c.workspaces_3_monitors = v.to_string(),
             "workspace_back_and_forth" => c.workspace_back_and_forth = parse_bool(v),
             "workspace_keys" => {
                 let keys = parse_keys(v);
@@ -4043,6 +4134,8 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
         master_ratio,
         workspaces,
         workspace_keys,
+        workspaces_2_monitors,
+        workspaces_3_monitors,
         workspace_back_and_forth,
         workspace_names,
         workspace_icons,
@@ -4247,7 +4340,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
     // (the work area the tiles fill), so they re-tile as well as rebuild.
     diff!(wm: per_monitor, workspaces, outer_gap, inner_gap, master_ratio, layout);
     diff!(wm: monitor_layouts, workspace_layouts, scroll_default_width);
-    diff!(wm: scroll_width_presets);
+    diff!(wm: scroll_width_presets, workspaces_2_monitors, workspaces_3_monitors);
     diff!(wm: outer_gap_extra, monitor_outer_gaps);
     diff!(wm: scroll_height_presets, scroll_center, scroll_peek, tab_bar_height);
     diff!(live: scroll_move, layout_cycle);
@@ -5345,6 +5438,53 @@ outer_gap = 4
         let before = c.clone();
         parse_into(&mut c, "master_ratio = NaN\nunfocused_opacity = NaN");
         assert!(c == before, "NaN must not leave Settings permanently dirty");
+    }
+
+    #[test]
+    fn workspaces_follow_the_desk_and_none_is_lost() {
+        let mut c = parse_text(
+            "workspaces_3_monitors = 1-2, main 3-8, 9-0\nworkspaces_2_monitors = main 1-8, 9 10",
+        );
+        let on = |c: &Config, n, primary| -> Vec<Vec<usize>> {
+            (c.workspaces_on(n, primary).into_iter())
+                .map(|m| m.into_iter().map(|i| i + 1).collect())
+                .collect()
+        };
+        let all: Vec<usize> = (1..=10).collect();
+        let [left, mid, right] = [vec![1, 2], vec![3, 4, 5, 6, 7, 8], vec![9, 10]];
+        assert_eq!(on(&c, 1, 0), [all]);
+        assert_eq!(on(&c, 3, 1), [left.clone(), mid.clone(), right.clone()]);
+        // The main monitor keeps its share wherever it stands.
+        assert_eq!(on(&c, 3, 0), [mid, left, right.clone()]);
+        let most: Vec<usize> = (1..=8).collect();
+        assert_eq!(on(&c, 2, 0), [most.clone(), right.clone()]);
+        assert_eq!(on(&c, 2, 1), [right, most]);
+        // No line for four: spread evenly from the main one, as before.
+        assert_eq!(on(&c, 4, 1)[1], [1, 5, 9]);
+        assert_eq!(on(&c, 4, 1)[0], [4, 8]);
+        // Half typed, nonsense, doubled: every workspace is still on one
+        // monitor, and every monitor has one.
+        for text in [
+            "1-",
+            "main",
+            "x, 3-1, 2-99999999999",
+            ",,,,",
+            "1-10, 1-10",
+            "5",
+        ] {
+            c.workspaces_3_monitors = text.into();
+            for primary in 0..3 {
+                let got = on(&c, 3, primary);
+                let mut every = got.concat();
+                every.sort_unstable();
+                assert!(got.iter().all(|m| !m.is_empty()), "{text}: {got:?}");
+                assert!(every.iter().take(10).copied().eq(1..=10), "{text}: {got:?}");
+                every.dedup();
+                assert_eq!(every.len(), got.concat().len(), "{text}: {got:?}");
+            }
+        }
+        c.per_monitor = true;
+        assert_eq!(on(&c, 2, 0)[1].len(), 10);
     }
 
     #[test]
