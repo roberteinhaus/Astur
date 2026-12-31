@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Fonts and SVG pictures through the real binary: `rsb render` reads the
 //! config folder's `fonts`, registers what the style sheet names, draws the
 //! bundled icons by name and the user's own `.svg` files under the widget's
@@ -29,7 +30,7 @@ fn render(dir: &Path, tag: &str) -> (String, String, rsb_render::Image) {
         .env("RSB_TEST_TAG", format!("assets-{tag}-{}", std::process::id()))
         .args(["render", "--out"])
         .arg(&png)
-        .args(["--width", "400", "--wait-ms", "400", "--config-dir"])
+        .args(["--width", "800", "--wait-ms", "400", "--config-dir"])
         .arg(dir.join("cfg"))
         .arg("--log-dir")
         .arg(dir.join("logs"))

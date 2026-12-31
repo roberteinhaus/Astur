@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 mod common;
 
 use std::sync::Arc;
@@ -63,6 +64,61 @@ fn the_centre_is_only_pushed_as_far_as_it_must() {
     frame(&mut s, Instant::now());
     let (l, c) = (node_by_id(&s, "left"), node_by_id(&s, "center"));
     assert_eq!(c.rect.x - l.rect.right(), 16.0);
+}
+
+/// The scene of `scene_with`, its bar centred on the widget of the centre zone.
+fn pinned(css: &str, width: u32, left: usize, center: usize, right: usize) -> rsb_core::scene::Scene {
+    let mut s = scene_with(css, width, 1.0, Some(text(&pad(left))), Some(text(&pad(center))), Some(text(&pad(right))));
+    let mut b = bar();
+    (b.height, b.center_on) = (32, Some("c".into()));
+    s.set_bar(&b);
+    s
+}
+
+#[test]
+fn the_left_zone_gives_way_to_a_centre_the_bar_is_pinned_to() {
+    // 240 + 120 + 60 does not fit 400 px: the left zone gets what the others and the gaps leave.
+    let mut s = pinned(BASE, 400, 40, 20, 10);
+    let items = drawn(&mut s);
+    let (l, c, r) = (node_by_id(&s, "left"), node_by_id(&s, "center"), node_by_id(&s, "right"));
+    assert_eq!((c.rect.w, r.rect.w), (120.0, 60.0), "both whole");
+    assert_eq!((l.rect.x, l.rect.w), (0.0, 204.0));
+    assert_eq!((c.rect.x, c.rect.right(), r.rect.x), (212.0, 332.0, 340.0), "8 px between them");
+    let clip = |i: &DrawItem| matches!(&i.cmd, DrawCmd::PushClip { rect, .. } if rect.w == 204.0);
+    assert!(items.iter().any(clip), "what is too much is cut");
+    // Room for all: as without a pin.
+    let mut s = pinned(BASE, 800, 40, 20, 10);
+    drawn(&mut s);
+    assert_eq!(node_by_id(&s, "left").rect.w, 240.0);
+    assert_eq!(node_by_id(&s, "center").rect.x, 340.0);
+}
+
+#[test]
+fn a_zone_with_nothing_to_show_has_no_box() {
+    let css = "bar { font-size: 10px } zone#right { padding: 0 4px; background: #ff0000 } .gone { display: none }";
+    let red = |s: &mut rsb_core::scene::Scene| {
+        let red = rsb_core::color::Color::rgba8(255, 0, 0, 255);
+        let is = |i: &&DrawItem| matches!(&i.cmd, DrawCmd::Fill { rect, fill: Fill::Solid(c), .. } if *c == red && rect.w > 0.0);
+        drawn(s).iter().filter(is).count()
+    };
+    let shown = Some(text(&pad(5)));
+    assert_eq!(red(&mut scene_with(css, 400, 1.0, None, None, shown)), 1);
+    assert_eq!(red(&mut scene_with(css, 400, 1.0, None, None, None)), 0, "no widget");
+    let hidden = Some(classed(text(&pad(5)), &["gone"]));
+    assert_eq!(red(&mut scene_with(css, 400, 1.0, None, None, hidden)), 0, "a hidden one");
+}
+
+#[test]
+fn a_bar_at_the_bottom_can_be_styled_as_one() {
+    let css = "bar { font-size: 10px; padding: 6px 0 0 0 } bar.bottom { padding: 0 0 6px 0 }";
+    let mut s = scene_with(css, 400, 1.0, Some(text("x")), None, None);
+    drawn(&mut s);
+    assert_eq!(node_by_id(&s, "left").rect.y, 6.0);
+    let mut b = bar();
+    (b.height, b.position) = (32, rsb_core::config::Position::Bottom);
+    s.set_bar(&b);
+    drawn(&mut s);
+    assert_eq!(node_by_id(&s, "left").rect.y, 0.0);
 }
 
 #[test]

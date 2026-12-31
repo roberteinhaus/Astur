@@ -1,7 +1,7 @@
 # Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 [package]
 name = "astur-config"
-version = "4.0.0"
+version = "4.0.1"
 edition = "2021"
 description = "Astur configuration parsing — shared by the WM and the settings GUI"
 license = "Apache-2.0"

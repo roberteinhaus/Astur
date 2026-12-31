@@ -92,7 +92,9 @@ use windows::Win32::System::DataExchange::{
     RemoveClipboardFormatListener, SetClipboardData,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{
+    GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
+};
 use windows::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_READMODE_MESSAGE,
     PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_MESSAGE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
@@ -2613,6 +2615,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             if s.mode == Mode::Move {
                 let h = s.hwnd;
                 let (cx, cy, cw, ch) = (s.cur_x, s.cur_y, s.cur_w, s.cur_h);
+                let moved = (cx, cy) != (s.win_x, s.win_y);
                 s.mode = Mode::None;
                 ANY_DRAG.store(false, Ordering::Relaxed);
                 drop(s);
@@ -2627,6 +2630,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                         right: cx + cw,
                         bottom: cy + ch,
                     },
+                    moved,
                 ));
                 return suppress;
             }
@@ -2731,16 +2735,16 @@ enum Cmd {
     /// at the predicted restored rect. `ShowWindow(SW_RESTORE)` drives the
     /// target's own message loop, so it must never run on the hook.
     DragUnmaximize(isize, RECT),
-    DragMoved(isize, i32, i32, RECT), // dropped after Alt+left-drag: (hwnd, x, y, final rect)
-    DragResized(isize, Option<RECT>), // released after resize; None = read the live rect
-    LaunchTerminal,                   // Alt+Enter
-    LaunchBrowser,                    // Alt+Shift+Enter
-    FocusGeo(Dir),                    // Alt+arrow: focus the window in a direction
-    MoveGeo(Dir),                     // Alt+Shift+arrow: move the window in a direction
-    FocusMouse(isize),                // focus-follows-mouse: cursor hovered this window
-    BarClick(isize, usize),           // bar pill clicked: (monitor hmon, local workspace)
-    BarFocus(isize),                  // bar app-button clicked: focus this window
-    BarCycle(isize, i32),             // bar wheel: (monitor hmon, +1 next / -1 prev workspace)
+    DragMoved(isize, i32, i32, RECT, bool), // dropped after Alt+left-drag: (hwnd, x, y, final rect, moved at all)
+    DragResized(isize, Option<RECT>),       // released after resize; None = read the live rect
+    LaunchTerminal,                         // Alt+Enter
+    LaunchBrowser,                          // Alt+Shift+Enter
+    FocusGeo(Dir),                          // Alt+arrow: focus the window in a direction
+    MoveGeo(Dir),                           // Alt+Shift+arrow: move the window in a direction
+    FocusMouse(isize),                      // focus-follows-mouse: cursor hovered this window
+    BarClick(isize, usize),                 // bar pill clicked: (monitor hmon, local workspace)
+    BarFocus(isize),                        // bar app-button clicked: focus this window
+    BarCycle(isize, i32), // bar wheel: (monitor hmon, +1 next / -1 prev workspace)
     /// A bar widget clicked with a click action: which bar, widget
     /// (BarWidget as u8), button (0 left, 1 right, 2 middle) and music
     /// button (`sub`). The manager reads the action from its config, so the
@@ -2915,6 +2919,8 @@ static MANAGED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static INDEX: Mutex<Option<HashMap<isize, (usize, usize)>>> = Mutex::new(None);
 // Mirror of cfg.focus_follows_mouse readable by the poll thread without the cfg.
 static FOLLOW_MOUSE: AtomicBool = AtomicBool::new(false);
+/// That thread: parked while the setting is off, woken by each config.
+static FOLLOW_THREAD: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
 // Last window seen as foreground, to collapse duplicate foreground events.
 static LAST_FG: AtomicIsize = AtomicIsize::new(0);
 // now_ms() when LAST_FG last changed: claim_empty_focus leaves a foreground
@@ -2947,7 +2953,10 @@ fn apply_hook_config(cfg: &Config) {
     for key in &cfg.unknown_keys {
         log_error!("config line not understood (ignored): {key}");
     }
-    FOLLOW_MOUSE.store(cfg.focus_follows_mouse, Ordering::Relaxed);
+    FOLLOW_MOUSE.store(cfg.focus_follows_mouse, Ordering::SeqCst);
+    if let Some(thread) = FOLLOW_THREAD.get() {
+        thread.unpark();
+    }
     // With the power menu off too there would be no Quit left.
     let tray = cfg.tray_icon || !cfg.system_menu_enabled;
     if TRAY_ICON_ENABLED.swap(tray, Ordering::AcqRel) != tray {
@@ -5117,9 +5126,9 @@ struct Manager {
     minimized: Vec<(isize, Instant)>,
     unplugged: Option<(Instant, Vec<isize>)>,
     /// Where a window that now is tiled, or fullscreen, was when it last
-    /// floated: its window rect and that monitor's work area. It floats there
-    /// again. Pruned on destroy, not persisted.
-    float_spots: HashMap<isize, (RECT, RECT)>,
+    /// floated: its window rect, that monitor's work area and the DPI the size
+    /// is in. It floats there again. Pruned on destroy, not persisted.
+    float_spots: HashMap<isize, (RECT, RECT, u32)>,
     // HMONITOR a launched terminal/browser should land on (the cursor's monitor at
     // launch time); consumed by the next Add. 0 = none.
     pending_launch_mon: isize,
@@ -6497,6 +6506,13 @@ fn cmd_exe() -> std::path::PathBuf {
     std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n])).join("cmd.exe")
 }
 
+/// Windows\explorer.exe by full path, for the same reason.
+fn explorer_exe() -> std::path::PathBuf {
+    let windows = cmd_exe();
+    let windows = windows.ancestors().nth(2).unwrap_or("".as_ref());
+    windows.join("explorer.exe")
+}
+
 /// `text` with each `%NAME%` replaced by `var(NAME)`, as cmd expands a
 /// command line (an unset or invalid name stays as written), so `launch_now`
 /// probes the path cmd will run: `%ProgramFiles%\Mozilla Firefox\firefox.exe`
@@ -7382,6 +7398,56 @@ fn placement_show_cmd(visible: bool, iconic: bool, reveal: bool) -> u32 {
     }
 }
 
+/// Where the work area starts inside its monitor: what workspace coordinates
+/// are shifted by (placement_to_workspace), none for a tool window.
+unsafe fn restore_offset(hwnd: HWND, near: &RECT) -> Option<((i32, i32), bool)> {
+    let mi = nearest_monitor_info(near)?;
+    let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
+    let off = (
+        mi.rcWork.left - mi.rcMonitor.left,
+        mi.rcWork.top - mi.rcMonitor.top,
+    );
+    Some((off, tool))
+}
+
+unsafe fn window_placement(hwnd: HWND) -> Option<WINDOWPLACEMENT> {
+    let mut wp = WINDOWPLACEMENT {
+        length: core::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    GetWindowPlacement(hwnd, &mut wp).ok()?;
+    Some(wp)
+}
+
+/// The rect a minimised or maximised `hwnd` goes back to, on the screen.
+unsafe fn restore_rect(hwnd: HWND) -> Option<RECT> {
+    let r = window_placement(hwnd)?.rcNormalPosition;
+    let (off, tool) = restore_offset(hwnd, &r)?;
+    Some(placement_to_workspace(r, (-off.0, -off.1), tool))
+}
+
+/// Give it another one. Only the restore rect changes, the show state is kept.
+unsafe fn set_restore_rect(hwnd: HWND, r: RECT, reveal: bool) -> bool {
+    let (Some(mut wp), Some((off, tool))) = (window_placement(hwnd), restore_offset(hwnd, &r))
+    else {
+        return false;
+    };
+    wp.rcNormalPosition = placement_to_workspace(r, off, tool);
+    wp.showCmd = placement_show_cmd(
+        IsWindowVisible(hwnd).as_bool(),
+        IsIconic(hwnd).as_bool(),
+        reveal,
+    );
+    // A reveal posts it, like its show: without the flag SetWindowPlacement
+    // waits for the app (WPF_ASYNCWINDOWPLACEMENT remarks), so a hung app
+    // held the exit here. Either order with the posted show ends shown,
+    // since a reveal never picks SW_HIDE.
+    if reveal {
+        wp.flags |= WPF_ASYNCWINDOWPLACEMENT;
+    }
+    SetWindowPlacement(hwnd, &wp).is_ok()
+}
+
 /// Bring a window that sits on no monitor (a parked scrolling tile) back
 /// onto the nearest monitor's work area, size kept where it fits. Win32 only,
 /// no Astur lock or state, so every exit path can call it, the panic hook
@@ -7401,40 +7467,16 @@ unsafe fn unpark_window(h: isize, sent: Option<RECT>, reveal: bool) -> bool {
         return false;
     }
     let off = |r: &RECT| MonitorFromRect(r, MONITOR_DEFAULTTONULL).0.is_null();
-    let iconic = IsIconic(hwnd).as_bool();
     // A maximised window already sits on a monitor; moving it would leave
     // WS_MAXIMIZE on a non-maximised rect and its restore rect parked.
-    if iconic || IsZoomed(hwnd).as_bool() {
-        let mut wp = WINDOWPLACEMENT {
-            length: core::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        // rcNormalPosition is in workspace coordinates, a taskbar's width
-        // off screen ones at most; a park spot clears every monitor by far
-        // more (layout::PARK_MARGIN), so the test holds in either.
-        if GetWindowPlacement(hwnd, &mut wp).is_err() || !off(&wp.rcNormalPosition) {
-            return false;
-        }
-        let Some(mi) = nearest_monitor_info(&wp.rcNormalPosition) else {
+    if IsIconic(hwnd).as_bool() || IsZoomed(hwnd).as_bool() {
+        let Some(r) = restore_rect(hwnd).filter(off) else {
             return false;
         };
-        let tool = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 != 0;
-        let work_off = (
-            mi.rcWork.left - mi.rcMonitor.left,
-            mi.rcWork.top - mi.rcMonitor.top,
-        );
-        let screen = placement_to_workspace(wp.rcNormalPosition, (-work_off.0, -work_off.1), tool);
-        wp.rcNormalPosition = placement_to_workspace(clamp_into(screen, mi.rcWork), work_off, tool);
-        // Only the restore rect changes; the show state is kept.
-        wp.showCmd = placement_show_cmd(IsWindowVisible(hwnd).as_bool(), iconic, reveal);
-        // A reveal posts it, like its show: without the flag SetWindowPlacement
-        // waits for the app (WPF_ASYNCWINDOWPLACEMENT remarks), so a hung app
-        // held the exit here. Either order with the posted show ends shown,
-        // since a reveal never picks SW_HIDE.
-        if reveal {
-            wp.flags |= WPF_ASYNCWINDOWPLACEMENT;
-        }
-        return SetWindowPlacement(hwnd, &wp).is_ok();
+        let Some(mi) = nearest_monitor_info(&r) else {
+            return false;
+        };
+        return set_restore_rect(hwnd, clamp_into(r, mi.rcWork), reveal);
     }
     let mut live = RECT::default();
     if GetWindowRect(hwnd, &mut live).is_err() {
@@ -8026,6 +8068,62 @@ fn float_spot(r: RECT, from: RECT, to: RECT) -> RECT {
     }
 }
 
+/// The rect of floating `h`; of a maximised or minimised one, what it goes
+/// back to.
+unsafe fn float_rect(h: isize) -> Option<RECT> {
+    let hwnd = hwnd_from(h);
+    if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return restore_rect(hwnd);
+    }
+    let mut r = RECT::default();
+    GetWindowRect(hwnd, &mut r).ok().map(|_| r)
+}
+
+/// Place floating `h` at `r`. A maximised or minimised one stays that way and
+/// goes back there: moved now, it would keep the state at a rect that is not
+/// the state's, and lose its own.
+unsafe fn float_place(h: isize, r: RECT) {
+    let hwnd = hwnd_from(h);
+    if IsZoomed(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        set_restore_rect(hwnd, r, false);
+    } else {
+        commit_rect(h, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    }
+}
+
+/// Bring untiled `h` of monitor `mi` over when it shows on another one: it or
+/// its workspace moved here, and nothing else places it. Left there, a switch
+/// on that screen would not hide it and one here would. The same spot, and the
+/// unscaled size: Windows and the app scale it as it crosses. Where it went,
+/// if it moved.
+unsafe fn float_bring(mgr: &Manager, mi: usize, h: isize) -> Option<RECT> {
+    let from = monitor_index_for_window(mgr, hwnd_from(h));
+    let r = float_rect(h)?;
+    if from == mi || !mostly_outside(&r, &mgr.monitors[mi].full) {
+        return None;
+    }
+    let to = float_spot(r, mgr.monitors[from].base_work, mgr.monitors[mi].base_work);
+    float_place(h, to);
+    Some(to)
+}
+
+/// After workspaces moved between monitors: every untiled window goes along,
+/// and one that lies on no monitor comes back onto the nearest.
+unsafe fn float_bring_all(mgr: &Manager) {
+    for (mi, m) in mgr.monitors.iter().enumerate() {
+        for (wi, ws) in m.workspaces.iter().enumerate() {
+            for &h in &ws.windows {
+                if (!mgr.tiling || mgr.is_untiled(mi, wi, h))
+                    && ws.fullscreen != h
+                    && float_bring(mgr, mi, h).is_none()
+                {
+                    unpark_tracked(h);
+                }
+            }
+        }
+    }
+}
+
 /// Remember where floating `h` is (`Manager::float_spots`). Not a maximised or
 /// minimised one: that rect is no spot of its own.
 unsafe fn float_note(mgr: &mut Manager, h: isize) {
@@ -8036,14 +8134,27 @@ unsafe fn float_note(mgr: &mut Manager, h: isize) {
         return;
     }
     let area = mgr.monitors[monitor_index_for_window(mgr, hwnd)].base_work;
-    mgr.float_spots.insert(h, (r, area));
+    mgr.float_spots.insert(h, (r, area, window_dpi(hwnd)));
+}
+
+/// The rect `h` last floated at, its size in pixels of the screen it is on
+/// now, and the work area it was on.
+unsafe fn float_last(mgr: &Manager, h: isize) -> Option<(RECT, RECT)> {
+    let &(r, area, dpi) = mgr.float_spots.get(&h)?;
+    let now = window_dpi(hwnd_from(h));
+    let px = |v: i32| (v as i64 * now as i64 / dpi as i64) as i32;
+    let sized = RECT {
+        right: r.left + px(r.right - r.left),
+        bottom: r.top + px(r.bottom - r.top),
+        ..r
+    };
+    Some((sized, area))
 }
 
 /// Put `h`, floating on monitor `mi`, back where it last floated, if it did.
 unsafe fn float_restore(mgr: &Manager, mi: usize, h: isize) {
-    if let Some(&(r, from)) = mgr.float_spots.get(&h) {
-        let r = float_spot(r, from, mgr.monitors[mi].base_work);
-        commit_rect(h, r.left, r.top, r.right - r.left, r.bottom - r.top);
+    if let Some((r, from)) = float_last(mgr, h) {
+        float_place(h, float_spot(r, from, mgr.monitors[mi].base_work));
     }
 }
 
@@ -8066,6 +8177,20 @@ unsafe fn end_fullscreen(mgr: &mut Manager, mi: usize, wi: usize) -> bool {
     true
 }
 
+/// `r`, held at `pt`, at the size of `own`: held at the same part of it.
+fn sized_under(r: RECT, own: RECT, pt: POINT) -> RECT {
+    let (w, h) = (own.right - own.left, own.bottom - own.top);
+    let part = |at: i32, len: i32, new: i32| (at as i64 * new as i64 / len.max(1) as i64) as i32;
+    let left = pt.x - part(pt.x - r.left, r.right - r.left, w);
+    let top = pt.y - part(pt.y - r.top, r.bottom - r.top, h);
+    RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
 /// Commands that move, size or step between the windows of a layout. They act
 /// on the layout itself, so a fullscreen window goes back into it first.
 fn acts_on_layout(cmd: &Cmd) -> bool {
@@ -8085,7 +8210,6 @@ fn acts_on_layout(cmd: &Cmd) -> bool {
             | CycleLayout(_)
             | ScrollFocus(_)
             | ScrollMove(_)
-            | ScrollWheel { .. }
             | CycleWidth
             | CycleHeight
             | CenterColumn
@@ -8215,9 +8339,8 @@ unsafe fn natural_note(mgr: &mut Manager, h: isize) {
 /// rect is forgotten once moved), so this is idempotent and cheap. The mirror
 /// of ToggleTiling's unpark_all, scoped to one workspace. A window showing
 /// on another monitor (opened there but given this one by the launch
-/// monitor or a monitor rule, Alt+Shift+arrow, MoveToWs) is centred on
-/// this work area, size kept: left there, this monitor's next switch would
-/// hide a window the user is looking at elsewhere.
+/// monitor or a monitor rule, Alt+Shift+arrow, MoveToWs) comes over
+/// (float_bring).
 unsafe fn unpark_floating(mgr: &Manager, mi: usize, wi: usize) {
     if mgr.layout(mi, wi) != "floating" {
         return;
@@ -8229,24 +8352,9 @@ unsafe fn unpark_floating(mgr: &Manager, mi: usize, wi: usize) {
         return;
     };
     for &h in &ws.windows {
-        unpark_tracked(h);
-        let hwnd = hwnd_from(h);
-        let mut r = RECT::default();
-        if IsIconic(hwnd).as_bool()
-            || IsZoomed(hwnd).as_bool()
-            || MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST).0 as isize == mon.hmon
-            || GetWindowRect(hwnd, &mut r).is_err()
-        {
-            continue;
+        if float_bring(mgr, mi, h).is_none() {
+            unpark_tracked(h);
         }
-        let wa = mon.work_area;
-        let w = (r.right - r.left).min(wa.right - wa.left);
-        let hh = (r.bottom - r.top).min(wa.bottom - wa.top);
-        let (x, y) = (
-            wa.left + (wa.right - wa.left - w) / 2,
-            wa.top + (wa.bottom - wa.top - hh) / 2,
-        );
-        commit_rect(h, x, y, w, hh);
     }
 }
 
@@ -9153,6 +9261,14 @@ unsafe fn center_cursor_on(mgr: &Manager, h: isize) {
         None => return,
     };
     let _ = SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+}
+
+/// The same for a floating window just moved to `brought` (float_bring): the
+/// move is posted, so its live rect is still the old one.
+unsafe fn cursor_to_brought(mgr: &Manager, brought: Option<RECT>) {
+    if let Some(r) = brought.filter(|_| mgr.cfg.cursor_follows_focus) {
+        let _ = SetCursorPos((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    }
 }
 
 /// The tile a retile of h's monitor puts h in (raw layout rect) and how much
@@ -13179,18 +13295,8 @@ unsafe fn refresh_monitors(mgr: &mut Manager) {
     // new monitor set (hidden workspaces re-park when next shown).
     ensure_visible_all(mgr);
     retile_all(mgr);
-    // The retile places only tiles, and only while tiling: a floating window
-    // (every window in float mode) re-homed from a removed monitor that still
-    // lies on none comes back onto the nearest. unpark moves nothing else.
-    for m in &mgr.monitors {
-        for ws in &m.workspaces {
-            for &h in &ws.windows {
-                if !mgr.tiling || ws.floating.contains(&h) {
-                    unpark_tracked(h);
-                }
-            }
-        }
-    }
+    // The retile places only tiles, and only while tiling.
+    float_bring_all(mgr);
 }
 
 /// Did Windows minimise `h` itself, because its screen went away at `since`?
@@ -13219,6 +13325,7 @@ unsafe fn display_settled(mgr: &mut Manager) {
     }
     ensure_visible_all(mgr);
     retile_all(mgr);
+    float_bring_all(mgr);
 }
 
 /// Show every window of an active workspace and hide every other one, after
@@ -13965,6 +14072,9 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                     });
                     mgr.insert_window(h, mi, wi, at, floating);
                     mgr.restore_hidden_width(h, mi, wi);
+                    if floating {
+                        float_bring(mgr, mi, h);
+                    }
                     // Debug (#31): where a new window went, and why.
                     log_debug!(
                         "add {h:#x} class='{}' rect={:?} -> mon {mi} ws {wi} launch_mon={launch_hmon:#x} rule={} scratch={scratch} floating={floating}",
@@ -14063,6 +14173,15 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             // The other order, a re-show landing during this untrack's own
             // retile, is covered in untrack_window.
             if !IsWindowVisible(hwnd_from(h)).as_bool() {
+                // Astur's own hide after all: shown and hidden again within a
+                // moment (display_settled, a quick switch there and back), and
+                // the late SHOW event took the mark of the hide after it.
+                // Untracked here, the window stayed hidden for good.
+                let away = |(mi, wi): (usize, usize)| wi != mgr.monitors[mi].active;
+                if scratch_hidden(h) || mgr.locate(h).is_some_and(away) {
+                    mark_hidden_by_us(h);
+                    return;
+                }
                 mgr.save_hidden_width(h);
                 untrack_window(mgr, h);
             }
@@ -14326,6 +14445,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 // another, can change what is shown: their visibility flips.
                 normalize_visibility(mgr);
                 reserve_bar(&mut mgr.monitors, &mgr.cfg);
+                float_bring_all(mgr);
             }
             if g.wm || g.anim {
                 // Bar height and the animation settings may have changed: new
@@ -14501,6 +14621,11 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if !mgr.move_window(h, to_mi, to_local, None) {
                 return;
             }
+            let brought = if mgr.is_untiled(to_mi, to_local, h) {
+                float_bring(mgr, to_mi, h)
+            } else {
+                None
+            };
             // On the same monitor the source workspace is about to be hidden by
             // the switch below (the early return above rules out staying).
             // Reflowing it first only ran a motion handshake (overlay, DwmFlush,
@@ -14538,6 +14663,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 // the tile's old occupant, and the hover poll would focus it.
                 bump_follow_settle();
             }
+            cursor_to_brought(mgr, brought);
         }
         Cmd::ToggleTiling => {
             // Flip tiling only. Workspaces stay intact so Alt+1..9 keeps working
@@ -14572,7 +14698,8 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             }
             // Out of fullscreen first; a float is then already on its way back to
             // the spot remembered, so its rect must not be read now.
-            let was_full = end_fullscreen(mgr, mi, a);
+            let was_full = mgr.monitors[mi].workspaces[a].fullscreen == h;
+            end_fullscreen(mgr, mi, a);
             let floats = mgr.monitors[mi].workspaces[a].floating.contains(&h);
             if floats && !was_full {
                 float_note(mgr, h);
@@ -14581,7 +14708,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if let Some(p) = ws.floating.iter().position(|&x| x == h) {
                 ws.floating.remove(p);
                 // The size given while floating becomes its mosaic size.
-                if let Some(s) = natural_dips(h) {
+                if let Some(s) = natural_dips(h).filter(|_| !was_full) {
                     mgr.natural.insert(h, s);
                 }
             } else {
@@ -14693,14 +14820,7 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             // over its neighbours instead of under them.
             raise_window(h);
         }
-        Cmd::DragMoved(h, x, y, r) => {
-            // Dragged away from fullscreen: it goes where it is dropped.
-            if let Some((mi, wi)) = mgr.locate(h) {
-                let full = &mut mgr.monitors[mi].workspaces[wi].fullscreen;
-                if *full == h {
-                    *full = 0;
-                }
-            }
+        Cmd::DragMoved(h, x, y, r, moved) => {
             // Preserve a DPI-driven size change while landing the release point.
             // This is ordered after live samples by the manager's own queue.
             place_drag(DragFrame {
@@ -14708,6 +14828,21 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                 rect: r,
                 resize: false,
             });
+            // Dragged away from fullscreen: it goes where it is dropped, a
+            // floating one at its own size again. A plain Alt+click on it
+            // moves nothing.
+            if let Some((mi, wi)) =
+                (mgr.locate(h)).filter(|&(mi, wi)| mgr.monitors[mi].workspaces[wi].fullscreen == h)
+            {
+                if !moved {
+                    retile_monitor(mgr, mi);
+                    return;
+                }
+                mgr.monitors[mi].workspaces[wi].fullscreen = 0;
+                if let Some((own, _)) = float_last(mgr, h).filter(|_| mgr.is_untiled(mi, wi, h)) {
+                    float_place(h, sized_under(r, own, POINT { x, y }));
+                }
+            }
             if !mgr.tiling {
                 return;
             }
@@ -15239,6 +15374,11 @@ unsafe fn move_to_adjacent_monitor(mgr: &mut Manager, mi: usize, h: isize, dir: 
     if !mgr.move_window(h, to_mi, ta, None) {
         return;
     }
+    let brought = if mgr.is_untiled(to_mi, ta, h) {
+        float_bring(mgr, to_mi, h)
+    } else {
+        None
+    };
     mgr.focused_mon = to_mi;
     // The source closes its gap instantly: one motion at a time, and the
     // destination's shows the window arriving (it would cancel this one).
@@ -15248,6 +15388,7 @@ unsafe fn move_to_adjacent_monitor(mgr: &mut Manager, mi: usize, h: isize, dir: 
     if mgr.cfg.cursor_follows_focus {
         center_cursor_on(mgr, h);
     }
+    cursor_to_brought(mgr, brought);
     bump_follow_settle();
 }
 
@@ -19996,8 +20137,10 @@ unsafe extern "system" fn ghost_wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM)
 
 /// Focus-follows-mouse poll loop. Polls the cursor instead of running in the
 /// low-level mouse hook so it never adds latency to the global input path. Only
-/// active while `focus_follows_mouse` is enabled and no drag/Alt/button is busy.
+/// active while `focus_follows_mouse` is enabled and no drag/Alt/button is busy;
+/// off, the thread sleeps until a config turns it on (FOLLOW_THREAD).
 fn focus_follow_worker() {
+    let _ = FOLLOW_THREAD.set(std::thread::current());
     let mut last: isize = 0;
     // Last cursor position we evaluated. Poll fast (~1 frame) for a snappy hover,
     // but only run the expensive WindowFromPoint + MANAGED lock when the cursor
@@ -20008,9 +20151,9 @@ fn focus_follow_worker() {
     };
     loop {
         std::thread::sleep(std::time::Duration::from_millis(16));
-        if !FOLLOW_MOUSE.load(Ordering::Relaxed) {
+        while !FOLLOW_MOUSE.load(Ordering::SeqCst) {
             last = 0;
-            continue;
+            std::thread::park();
         }
         unsafe {
             if ANY_DRAG.load(Ordering::Relaxed) || main_held() {
@@ -22029,8 +22172,10 @@ unsafe fn clipboard_get_text(h: HWND) -> Option<String> {
         if ptr.is_null() {
             return None;
         }
+        // Not past the block: nothing says its owner ended the text.
+        let cap = (GlobalSize(global) / 2).min(32_768);
         let mut len = 0usize;
-        while len < 32_768 && *ptr.add(len) != 0 {
+        while len < cap && *ptr.add(len) != 0 {
             len += 1;
         }
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
@@ -23972,11 +24117,13 @@ unsafe fn launcher_launch(path: &str) {
 
 /// Open Explorer with the file selected (Shift+Enter on a file result).
 unsafe fn launcher_reveal_in_folder(path: &str) {
-    let file: Vec<u16> = "explorer.exe"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let file = explorer_exe().to_string_lossy().into_owned();
     let params = format!("/select,\"{path}\"");
+    if uac_elevated() {
+        shell_execute_unelevated(&file, &params, SW_SHOW.0);
+        return;
+    }
+    let file: Vec<u16> = file.encode_utf16().chain(std::iter::once(0)).collect();
     let pw: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
     let op: Vec<u16> = "open".encode_utf16().chain(std::iter::once(0)).collect();
     ShellExecuteW(
@@ -26255,7 +26402,18 @@ unsafe fn tray_open_settings() {
         return;
     }
     let started = std::env::current_exe().and_then(|exe| {
-        std::process::Command::new(exe.with_file_name("astur-settings.exe")).spawn()
+        let exe = exe.with_file_name("astur-settings.exe");
+        // Elevated: as the desktop user, like everything else Astur starts. The
+        // installed one lies where any program of the user can replace it.
+        if uac_elevated() && exe.is_file() {
+            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            shell_execute_unelevated(&exe.to_string_lossy(), "", SW_SHOW.0);
+            if com.is_ok() {
+                CoUninitialize();
+            }
+            return Ok(());
+        }
+        std::process::Command::new(exe).spawn().map(drop)
     });
     if let Err(e) = started {
         log_error!("astur-settings.exe not started ({e}); opening astur.conf instead");
@@ -26881,6 +27039,14 @@ unsafe fn restore_foreground_lock() {
 }
 
 fn main() {
+    // Elevated, Astur writes and deletes in its own folder only: any program of
+    // the user can set the variables that move its files elsewhere.
+    if unsafe { uac_elevated() } {
+        let set = std::env::vars_os().map(|(key, _)| key);
+        for key in set.filter(|k| k.to_string_lossy().starts_with("ASTUR_")) {
+            std::env::remove_var(key);
+        }
+    }
     // Reveal every managed window if any thread panics. `panic = "abort"` skips
     // destructors and a process kill skips the console handler, so without this a
     // window hidden on an inactive workspace would be left invisible. The hook
@@ -27250,14 +27416,15 @@ fn main() {
         println!("  Alt + left-drag  = move window (drops back into the tiling)");
         println!("  Alt + right-drag = resize nearest corner (red bracket)");
         println!("  --- tiling ---");
-        println!("  Alt+T          = toggle tiling on/off (keeps workspaces)");
+        println!("  Alt+G          = toggle tiling on/off (keeps workspaces)");
         println!("  Alt+J / Alt+K  = focus next / previous window");
         println!("  Alt+Shift+J/K  = swap window order in the stack");
         println!("  Alt+arrows     = focus window by direction (cursor follows)");
         println!("  Alt+Shift+arr  = move window by direction (across monitors)");
         println!("  Alt+M          = promote focused window to master");
         println!("  Alt+H / Alt+L  = shrink / grow the master area");
-        println!("  Alt+F          = toggle float for focused window");
+        println!("  Alt+F          = fill the workspace with the window, and back");
+        println!("  Alt+T          = toggle float for focused window");
         println!("  Alt+W          = close focused window");
         println!("  Alt+Space      = app launcher (type to filter, Enter to run)");
         println!("  Alt+Enter      = launch terminal");
@@ -30628,6 +30795,146 @@ mod tests {
         }
     }
 
+    /// Undocking shows and hides a window within a moment: the late SHOW event
+    /// takes the mark of the hide after it, and that hide then looks like the
+    /// app's own. The window must stay tracked, or it is lost.
+    #[test]
+    fn a_window_on_a_hidden_workspace_is_never_untracked_for_being_hidden() {
+        let h = hidden_window(0, 0, 100, 100);
+        let mut mgr = test_manager(1, 2);
+        mgr.tiling = false;
+        add(&mut mgr, 0, 1, h, false);
+        unmark_hidden_by_us(h);
+        unsafe { process(&mut mgr, Cmd::RemoveHidden(h)) };
+        assert_eq!(mgr.locate(h), Some((0, 1)));
+        assert!(was_hidden_by_us(h), "and its hide is Astur's again");
+        // On the workspace in front it is the app's: close-to-tray.
+        assert!(mgr.move_window(h, 0, 0, None));
+        unmark_hidden_by_us(h);
+        unsafe { process(&mut mgr, Cmd::RemoveHidden(h)) };
+        assert_eq!(mgr.locate(h), None);
+        unsafe {
+            let _ = DestroyWindow(hwnd_from(h));
+        }
+    }
+
+    /// Docking gives a workspace to another screen: its floating windows and,
+    /// on a floating layout, all of them go along.
+    #[test]
+    fn untiled_windows_go_to_the_screen_their_workspace_went_to() {
+        let (f, t, all) = (
+            hidden_window(120, 90, 300, 200),
+            hidden_window(10, 10, 300, 200),
+            hidden_window(40, 50, 300, 200),
+        );
+        let mut mgr = test_manager(2, 2);
+        // The first screen is the real one, where the windows are.
+        mgr.monitors[0].hmon =
+            unsafe { MonitorFromWindow(hwnd_from(f), MONITOR_DEFAULTTONEAREST) }.0 as isize;
+        add(&mut mgr, 1, 0, f, true);
+        add(&mut mgr, 1, 0, t, false);
+        add(&mut mgr, 1, 1, all, false);
+        mgr.monitors[1].workspaces[1].layout = Some("floating");
+        let rect = |h| unsafe { window_rect_of(h) };
+        let there = |left, top| RECT {
+            left: 1920 + left,
+            top,
+            right: 1920 + left + 300,
+            bottom: top + 200,
+        };
+        let tile = rect(t);
+        unsafe { float_bring_all(&mgr) };
+        assert_eq!(rect(f), there(120, 90), "the same spot over there");
+        assert_eq!(rect(all), there(40, 50));
+        assert_eq!(rect(t), tile, "a tile is the retile's");
+        assert!(unsafe { float_bring(&mgr, 1, f) }.is_none(), "once");
+        for h in [f, t, all] {
+            unsafe {
+                let _ = DestroyWindow(hwnd_from(h));
+            }
+        }
+    }
+
+    #[test]
+    fn a_maximised_float_keeps_its_state_and_goes_back_to_its_spot() {
+        let h = hidden_window(120, 90, 640, 400);
+        let mut mgr = test_manager(1, 1);
+        add(&mut mgr, 0, 0, h, true);
+        unsafe {
+            float_note(&mut mgr, h);
+            commit_rect(h, 0, 0, 900, 700);
+            let w = hwnd_from(h);
+            let style = GetWindowLongW(w, GWL_STYLE) as u32;
+            let zoomed = style | windows::Win32::UI::WindowsAndMessaging::WS_MAXIMIZE.0;
+            SetWindowLongW(w, GWL_STYLE, zoomed as i32);
+            assert!(IsZoomed(w).as_bool(), "precondition: maximised");
+            float_restore(&mgr, 0, h);
+            assert!(IsZoomed(w).as_bool() && !IsWindowVisible(w).as_bool());
+            let now = window_rect_of(h);
+            assert_eq!(
+                (now.right - now.left, now.bottom - now.top),
+                (900, 700),
+                "not resized while maximised"
+            );
+            let back = restore_rect(w).unwrap();
+            assert_eq!((back.right - back.left, back.bottom - back.top), (640, 400));
+            assert_eq!((back.left, back.top), (120, 90));
+            let _ = DestroyWindow(w);
+        }
+    }
+
+    #[test]
+    fn a_click_leaves_a_filled_window_and_a_drag_gives_it_its_size_back() {
+        let h = hidden_window(120, 90, 640, 400);
+        let mut mgr = test_manager(1, 1);
+        mgr.tiling = false; // places nothing by itself
+        add(&mut mgr, 0, 0, h, true);
+        unsafe {
+            float_note(&mut mgr, h);
+            commit_rect(h, 0, 0, 1280, 800);
+        }
+        mgr.monitors[0].workspaces[0].fullscreen = h;
+        let full = unsafe { window_rect_of(h) };
+        unsafe { process(&mut mgr, Cmd::DragMoved(h, 640, 400, full, false)) };
+        assert_eq!(mgr.monitors[0].workspaces[0].fullscreen, h, "a plain click");
+        assert_eq!(unsafe { window_rect_of(h) }, full);
+        // Held in the middle and moved by 100, 50.
+        let dropped = RECT {
+            left: 100,
+            top: 50,
+            right: 1380,
+            bottom: 850,
+        };
+        unsafe { process(&mut mgr, Cmd::DragMoved(h, 740, 450, dropped, true)) };
+        assert_eq!(mgr.monitors[0].workspaces[0].fullscreen, 0);
+        let own = RECT {
+            left: 420,
+            top: 250,
+            right: 1060,
+            bottom: 650,
+        };
+        assert_eq!(
+            unsafe { window_rect_of(h) },
+            own,
+            "its own size, still held"
+        );
+        unsafe {
+            let _ = DestroyWindow(hwnd_from(h));
+        }
+    }
+
+    #[test]
+    fn a_wheel_on_one_screen_does_not_end_the_fill_of_another() {
+        let wheel = Cmd::ScrollWheel {
+            steps: 1,
+            carry: false,
+            x: 0,
+            y: 0,
+        };
+        assert!(!acts_on_layout(&wheel));
+        assert!(acts_on_layout(&Cmd::ScrollFocus(1)));
+    }
+
     #[test]
     fn a_float_spot_moves_to_another_screen_and_stays_on_it() {
         let rc = |left, top, right, bottom| RECT {
@@ -30719,21 +31026,6 @@ mod tests {
         assert!(
             (ph * 5 - (area.bottom - area.top - 2 * outer) * 4).abs() <= 10,
             "{ph}"
-        );
-        // Floating: a window showing on another monitor (the real one; the
-        // test monitor's hmon is fake) is centred on its owner, size kept.
-        mgr.monitors[0].workspaces[0].layout = Some("floating");
-        unsafe { unpark_floating(&mgr, 0, 0) };
-        let wa = mgr.monitors[0].work_area;
-        let (x, y) = ((wa.left + wa.right) / 2 - 50, (wa.top + wa.bottom) / 2 - 50);
-        assert_eq!(
-            unsafe { window_rect_of(b) },
-            RECT {
-                left: x,
-                top: y,
-                right: x + 100,
-                bottom: y + 100
-            }
         );
         unsafe {
             let _ = DestroyWindow(hwnd_from(a));

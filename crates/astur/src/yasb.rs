@@ -5,8 +5,9 @@
 
 use std::io;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::os::windows::io::AsRawSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -14,10 +15,17 @@ use tungstenite::handshake::server::{ErrorResponse, Request, Response, ServerHan
 use tungstenite::handshake::MidHandshake;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{accept_hdr_with_config, Error, HandshakeError, Message, WebSocket};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{HANDLE, WAIT_FAILED};
+use windows::Win32::Networking::WinSock::{
+    WSAEventSelect, FD_ACCEPT, FD_CLOSE, FD_READ, FD_WRITE, SOCKET, WSAEVENT,
+};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE};
 
 use super::{Cmd, Manager};
 
 const MAX_CLIENTS: usize = 16;
+/// The next look at a client that may have more to say than one look took.
 const IO_TICK: Duration = Duration::from_millis(16);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -271,8 +279,36 @@ struct Published {
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static STATE: LazyLock<(Mutex<Published>, Condvar)> =
-    LazyLock::new(|| (Mutex::new(Published::default()), Condvar::new()));
+static STATE: LazyLock<Mutex<Published>> = LazyLock::new(|| Mutex::new(Published::default()));
+
+/// Auto-reset event: the model changed (`publish`), or a socket wants something
+/// (`watch`). The worker sleeps on it, so an idle bar costs nothing.
+static WAKE: LazyLock<isize> = LazyLock::new(new_event);
+
+/// 0 if it could not be made: `wait` then polls.
+fn new_event() -> isize {
+    unsafe { CreateEventW(None, false, false, PCWSTR::null()) }.map_or(0, |h| h.0 as isize)
+}
+
+fn signal(event: isize) {
+    let _ = unsafe { SetEvent(HANDLE(event as _)) };
+}
+
+fn wait(event: isize, ms: u32) {
+    if event == 0 || unsafe { WaitForSingleObject(HANDLE(event as _), ms) } == WAIT_FAILED {
+        std::thread::sleep(IO_TICK);
+    }
+}
+
+/// Signal `event` whenever `socket` has one of `what` for us, and make it
+/// non-blocking. An accepted socket has its listener's choice until this.
+fn watch(socket: &impl AsRawSocket, event: isize, what: u32) -> io::Result<()> {
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+    match unsafe { WSAEventSelect(socket, WSAEVENT(event as _), what as i32) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
 
 pub(super) fn publish(mgr: &Manager) {
     // No lock, model copy or wakeup on the default (disabled) path.
@@ -281,7 +317,7 @@ pub(super) fn publish(mgr: &Manager) {
         return;
     }
     ENABLED.store(wanted, Ordering::Relaxed);
-    let mut state = STATE.0.lock().unwrap();
+    let mut state = STATE.lock().unwrap();
     let port = if mgr.cfg.workspace_server() {
         mgr.cfg.yasb_port
     } else {
@@ -293,13 +329,14 @@ pub(super) fn publish(mgr: &Manager) {
     state.port = port;
     state.snapshot = Arc::new(Snapshot::from_manager(mgr));
     state.revision = state.revision.wrapping_add(1);
-    STATE.1.notify_one();
+    drop(state);
+    signal(*WAKE);
 }
 
 /// The pipe's `layouts` reply, from the manager's last published model. It
 /// can trail a command sent in the same message by that command's run time.
 pub(super) fn layouts_reply() -> String {
-    let snapshot = Arc::clone(&STATE.0.lock().unwrap().snapshot);
+    let snapshot = Arc::clone(&STATE.lock().unwrap().snapshot);
     snapshot.layouts_line()
 }
 
@@ -477,6 +514,8 @@ enum Connection {
 struct Peer {
     connection: Option<Connection>,
     connected: Instant,
+    /// It may have sent more than was looked at, and no event will say so.
+    unread: bool,
 }
 
 fn handshake_result(
@@ -517,7 +556,10 @@ impl Peer {
                 if self.connected.elapsed() >= HANDSHAKE_TIMEOUT {
                     return false;
                 }
-                handshake_result(pending.handshake())
+                let next = handshake_result(pending.handshake());
+                // What came with the handshake is in the socket's buffer now.
+                self.unread = matches!(next, Some(Connection::Open { .. }));
+                next
             }
             Connection::Open {
                 mut socket,
@@ -529,6 +571,7 @@ impl Peer {
                     return false;
                 }
                 // Bounded work per peer: a chatty client cannot starve others.
+                self.unread = true;
                 for _ in 0..16 {
                     match socket.read() {
                         Ok(Message::Text(text)) => {
@@ -544,7 +587,10 @@ impl Peer {
                         }
                         Ok(Message::Ping(_) | Message::Pong(_)) => {}
                         Ok(_) => return false,
-                        Err(Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
+                            self.unread = false;
+                            break;
+                        }
                         Err(_) => return false,
                     }
                 }
@@ -572,16 +618,33 @@ impl Peer {
 struct Server {
     listener: TcpListener,
     peers: Vec<Peer>,
+    /// Signalled when one of the sockets wants something.
+    wake: isize,
 }
 
 impl Server {
-    fn bind(port: u16) -> io::Result<Self> {
+    fn bind(port: u16, wake: isize) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
+        watch(&listener, wake, FD_ACCEPT)?;
         Ok(Self {
             listener,
             peers: Vec::new(),
+            wake,
         })
+    }
+
+    /// How long to sleep on `wake` before the next `tick`, in ms: until an event
+    /// with nobody connected; else a look a second, for a handshake that never
+    /// ends and as a net under the events.
+    fn patience(&self) -> u32 {
+        if self.peers.iter().any(|p| p.unread) {
+            IO_TICK.as_millis() as u32
+        } else if self.peers.is_empty() {
+            INFINITE
+        } else {
+            1000
+        }
     }
 
     fn tick(
@@ -595,7 +658,9 @@ impl Server {
             let Ok((stream, _)) = self.listener.accept() else {
                 break;
             };
-            if self.peers.len() >= MAX_CLIENTS || stream.set_nonblocking(true).is_err() {
+            if self.peers.len() >= MAX_CLIENTS
+                || watch(&stream, self.wake, FD_READ | FD_WRITE | FD_CLOSE).is_err()
+            {
                 continue;
             }
             let _ = stream.set_nodelay(true);
@@ -614,6 +679,7 @@ impl Server {
                 self.peers.push(Peer {
                     connection,
                     connected: Instant::now(),
+                    unread: true,
                 });
             }
         }
@@ -630,18 +696,19 @@ pub(super) fn worker() {
     let mut failed_port = None;
     loop {
         let (port, revision, snapshot) = {
-            let mut state = STATE.0.lock().unwrap();
-            if state.port == 0 {
-                server = None; // Close listeners and clients on hot disable.
-                bound_port = 0;
-                state = STATE.1.wait_while(state, |s| s.port == 0).unwrap();
-            }
+            let state = STATE.lock().unwrap();
             (state.port, state.revision, Arc::clone(&state.snapshot))
         };
+        if port == 0 {
+            server = None; // Close listeners and clients on hot disable.
+            bound_port = 0;
+            wait(*WAKE, INFINITE);
+            continue;
+        }
         if bound_port != port {
             server = None;
             bound_port = 0;
-            match Server::bind(port) {
+            match Server::bind(port, *WAKE) {
                 Ok(new) => {
                     server = Some(new);
                     bound_port = port;
@@ -657,10 +724,7 @@ pub(super) fn worker() {
                         }
                         failed_port = Some(port);
                     }
-                    let state = STATE.0.lock().unwrap();
-                    let _ = STATE
-                        .1
-                        .wait_timeout_while(state, Duration::from_secs(2), |s| s.port == port);
+                    wait(*WAKE, 2000);
                     continue;
                 }
             }
@@ -669,22 +733,15 @@ pub(super) fn worker() {
             monitors = snapshot.monitors_json();
             cached_revision = revision;
         }
-        if let Some(server) = server.as_mut() {
-            server.tick(revision, &snapshot, &monitors, |focus| {
-                super::push_cmd(Cmd::YasbFocus(focus))
-            });
-        }
-        let state = STATE.0.lock().unwrap();
-        // Model changes wake immediately. The short timeout services sockets;
-        // no manager polling, processes spawned, or socket work on input paths.
-        let wait = if server.as_ref().is_some_and(|s| s.peers.is_empty()) {
-            Duration::from_millis(100)
-        } else {
-            IO_TICK
+        let Some(server) = server.as_mut() else {
+            continue;
         };
-        let _ = STATE
-            .1
-            .wait_timeout_while(state, wait, |s| s.revision == revision);
+        server.tick(revision, &snapshot, &monitors, |focus| {
+            super::push_cmd(Cmd::YasbFocus(focus))
+        });
+        // A model change and a socket with something for us both wake it at once:
+        // no polling, no processes spawned, no socket work on input paths.
+        wait(*WAKE, server.patience());
     }
 }
 
@@ -982,11 +1039,13 @@ mod tests {
         join: Option<std::thread::JoinHandle<()>>,
         update: mpsc::Sender<Snapshot>,
         commands: mpsc::Receiver<Focus>,
+        wake: isize,
     }
 
     impl TestServer {
         fn start() -> Self {
-            let mut server = Server::bind(0).unwrap();
+            let wake = new_event();
+            let mut server = Server::bind(0, wake).unwrap();
             let address = server.listener.local_addr().unwrap();
             let stop = Arc::new(AtomicBool::new(false));
             let running = Arc::clone(&stop);
@@ -1005,7 +1064,11 @@ mod tests {
                     server.tick(revision, &snapshot, &monitors, |f| {
                         let _ = commands_tx.send(f);
                     });
-                    std::thread::sleep(Duration::from_millis(2));
+                    // Events only, no second look: a lost one fails the test.
+                    match server.patience() {
+                        ms if ms <= 16 => wait(wake, ms),
+                        _ => wait(wake, INFINITE),
+                    }
                 }
             });
             Self {
@@ -1014,7 +1077,13 @@ mod tests {
                 join: Some(join),
                 update,
                 commands,
+                wake,
             }
+        }
+
+        fn publish(&self, snapshot: Snapshot) {
+            self.update.send(snapshot).unwrap();
+            signal(self.wake);
         }
 
         fn connect(&self) -> WebSocket<TcpStream> {
@@ -1034,6 +1103,7 @@ mod tests {
     impl Drop for TestServer {
         fn drop(&mut self) {
             self.stop.store(true, Ordering::Relaxed);
+            signal(self.wake);
             self.join.take().unwrap().join().unwrap();
         }
     }
@@ -1073,10 +1143,7 @@ mod tests {
         );
         let mut changed = manager(false);
         changed.focused_mon = 0;
-        server
-            .update
-            .send(Snapshot::from_manager(&changed))
-            .unwrap();
+        server.publish(Snapshot::from_manager(&changed));
         assert_eq!(read_json(&mut socket)["messageType"], "event_subscription");
         socket.send(Message::text("query monitors")).unwrap();
         assert_eq!(
@@ -1095,7 +1162,7 @@ mod tests {
     #[test]
     fn browser_origin_rejected_and_port_conflicts_do_not_panic() {
         let server = TestServer::start();
-        assert!(Server::bind(server.address.port()).is_err());
+        assert!(Server::bind(server.address.port(), new_event()).is_err());
         let stream = TcpStream::connect(server.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(3)))

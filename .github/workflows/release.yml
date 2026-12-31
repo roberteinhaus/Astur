@@ -1,15 +1,24 @@
 # Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 name: Release
 
+# A tag builds and publishes. A change to the release itself is tried on its
+# branch, up to the finished files, and publishes nothing.
 on:
   push:
     tags:
       - "v*"
+    branches: ["**"]
+    paths:
+      - ".github/workflows/release.yml"
+      - ".github/check-*.ps1"
+      - "packaging/**"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  # Runs other people's code (build scripts, Inno Setup), so it can't write to
+  # the repo; `publish` can, and runs none.
   build:
     runs-on: windows-latest
 
@@ -20,11 +29,12 @@ jobs:
           persist-credentials: false
 
       - name: Check release tag and package versions
-        run: .\.github\check-versions.ps1 -Tag $env:GITHUB_REF_NAME
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') { .\.github\check-versions.ps1 -Tag $env:GITHUB_REF_NAME }
+          else { .\.github\check-versions.ps1 }
 
       # Pinned (ci.yml pins the same, so CI tests this compiler) and through the
-      # runner's own rustup: no third-party action in a job holding a write
-      # token, and the compiler only changes when this line does.
+      # runner's own rustup, so the compiler only changes when this line does.
       - name: Install Rust
         run: |
           rustup toolchain install 1.98.1 --profile minimal
@@ -43,17 +53,59 @@ jobs:
         working-directory: rsb
         run: cargo build --release --locked
 
-      - name: Stage portable artifact
-        run: Copy-Item target\release\astur.exe astur-windows-x64.exe
+      - name: Check what the exes need
+        run: .\.github\check-imports.ps1 target\release\astur.exe target\release\astur-settings.exe rsb\target\release\rsb.exe
 
-      # Inno Setup is not preinstalled on the runner; Chocolatey is.
+      # Not preinstalled on the runner. One version, from its maker, checked
+      # against the checksum its release page gives.
       - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw "Inno Setup is not the file expected: $hash" }
+          $p = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS' -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup: exit code $($p.ExitCode)" }
 
       # astur.iss reads its own version and emits dist\Astur-Setup-<version>.exe.
       # Needs the prior cargo builds so target\release\*.exe and rsb.exe exist.
       - name: Build installer
         run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\astur.iss'
+
+      # What gets published, with the checksums to compare a download with. The
+      # portable exes carry BSD, Zlib, Unicode and OFL material whose licences
+      # must travel with binary copies (the installer ships them too).
+      - name: Collect the files
+        run: |
+          New-Item -ItemType Directory out | Out-Null
+          Copy-Item target\release\astur.exe out\astur-windows-x64.exe
+          Copy-Item rsb\target\release\rsb.exe, dist\Astur-Setup-*.exe, THIRD_PARTY_NOTICES.md out
+          $sums = Get-ChildItem out | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          $sums | Set-Content out\SHA256SUMS.txt
+          $sums
+          if ($sums.Count -ne 4) { throw 'A file is missing' }
+
+      - name: Hand them over
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release
+          path: out
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Get the files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release
+          path: out
 
       # Publish via the official gh CLI (preinstalled on the runner). softprops/
       # action-gh-release was repeatedly getting a GitHub 500 ("Unicorn" HTML page)
@@ -61,18 +113,15 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: pwsh
         run: |
-          $files = @((Resolve-Path astur-windows-x64.exe).Path)
-          $files += (Resolve-Path rsb/target/release/rsb.exe).Path
-          $files += (Get-ChildItem dist/Astur-Setup-*.exe).FullName
-          # The portable exes carry BSD, Zlib, Unicode and OFL material whose
-          # licences must travel with binary copies (the installer ships it too).
-          $files += (Resolve-Path THIRD_PARTY_NOTICES.md).Path
+          $files = (Get-ChildItem out).FullName
           $notes = "**Astur $env:GITHUB_REF_NAME** - portable tiling window manager for Windows 10/11.`n`n" +
+                   "- ``Astur-Setup-*.exe`` - installer bundling the window manager, Settings GUI and RSB.`n" +
                    "- ``astur-windows-x64.exe`` - portable window manager, single exe, no installer.`n" +
                    "- ``rsb.exe`` - the RSB status bar, for the portable setup: put it in the same folder.`n" +
-                   "- ``Astur-Setup-*.exe`` - installer bundling the window manager, Settings GUI and RSB.`n" +
+                   "- ``SHA256SUMS.txt`` - checksums; ``Get-FileHash <file>`` shows the one of your download.`n" +
                    "- ``THIRD_PARTY_NOTICES.md`` - licences of the code and fonts inside the exes.`n`n" +
                    "See the release commit for the full changelog."
           $ghArgs = @('release','create',$env:GITHUB_REF_NAME) + $files +

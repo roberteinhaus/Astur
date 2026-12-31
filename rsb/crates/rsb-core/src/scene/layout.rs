@@ -422,9 +422,9 @@ impl Scene {
             let shown = if n.style.ellipsis && !full.is_empty() {
                 let style = text_style(&n.style, scale);
                 let natural_w = self.measure_cache.get(&n.key).map_or(0.0, |c| c.2.w);
-                // Box edges are rounded to whole pixels, so a text 128.16 px wide gets a 128 px box:
-                // under half a pixel of overhang is not a reason to cut it.
-                if natural_w > avail + 0.5 { ellipsize(&full, avail, &style, &mut *text) } else { full }
+                // Both edges of a box are rounded to whole pixels, so a text 128.16 px wide gets a 128 px box, or
+                // 127 px: under a pixel of overhang is not a reason to cut it.
+                if natural_w >= avail + 1.0 { ellipsize(&full, avail, &style, &mut *text) } else { full }
             } else {
                 full
             };
@@ -473,9 +473,12 @@ impl Scene {
             st.size.width = Dimension::length(w);
             avail.width = AvailableSpace::Definite(w);
         }
+        // Above its anchor it stands on it: one that grows does so upwards.
+        let full = if p.spec.side == crate::popup::Side::Above { p.full } else { 0.0 };
         if let Some(id) = lay.build(root, Some(&st)) {
             lay.compute(id, avail);
-            lay.harvest(root, (0.0, 0.0), &mut out, Some((offset.x, offset.y)));
+            let h = lay.tree.layout(id).map_or(full, |l| l.size.height);
+            lay.harvest(root, (0.0, 0.0), &mut out, Some((offset.x, offset.y + (full - h).max(0.0))));
         }
         out
     }
@@ -534,10 +537,18 @@ impl Scene {
             }
             let id = lay.build(z, Some(&st));
             if let Some(id) = id {
-                lay.compute(
-                    id,
-                    Size { width: AvailableSpace::MaxContent, height: AvailableSpace::Definite(content_h) },
-                );
+                let room = Size { width: AvailableSpace::MaxContent, height: AvailableSpace::Definite(content_h) };
+                lay.compute(id, room);
+                // With nothing to show in it, its padding would be a sliver of its background.
+                let p = &arena[z].style.padding;
+                let pad = whole(p.left, scale) + whole(p.right, scale);
+                let auto = matches!(arena[z].target.width, Dim::Auto) && fw.is_none();
+                if auto && pad > 0.0 && lay.tree.layout(id).is_ok_and(|l| l.size.width <= pad) {
+                    (st.padding.left, st.padding.right) =
+                        (LengthPercentage::length(0.0), LengthPercentage::length(0.0));
+                    let _ = lay.tree.set_style(id, st.clone());
+                    lay.compute(id, room);
+                }
             }
             roots.push(id.map(|i| (i, st)));
         }
@@ -556,12 +567,19 @@ impl Scene {
         // Place them: left at the start, right at the end, centre on the bar
         // (or its pinned widget on the bar's centre) and only moved as far
         // as needed to clear the others, with a small gap so a crowded bar
-        // does not run its zones into each other.
-        let lw = lw_nat.min(content_w);
+        // does not run its zones into each other. Of a bar centred on a widget
+        // the left zone gives way first: workspaces and a track get long, and
+        // would push the button of the panel off a narrow bar.
+        let gap = (ZONE_GAP * scale).round();
+        let others = match pinned_centre {
+            Some(_) if rw_nat > 0.0 => cw_nat + rw_nat + 2.0 * gap,
+            Some(_) => cw_nat + gap,
+            None => 0.0,
+        };
+        let lw = lw_nat.min((content_w - others).max(0.0).floor());
         let rw = rw_nat.min((content_w - lw).max(0.0));
         let left_end = cx0 + lw;
         let right_start = cx1 - rw;
-        let gap = (ZONE_GAP * scale).round();
         let centre_from = if lw > 0.0 { left_end + gap } else { left_end };
         let centre_to = if rw > 0.0 { right_start - gap } else { right_start };
         let mut cw = cw_nat;

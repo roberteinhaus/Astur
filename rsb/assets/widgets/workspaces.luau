@@ -181,7 +181,9 @@ return rsb.widget {
 		end
 
 		local function step(delta: number)
-			local monitor = if props.monitor == "all" then nil else own.index
+			-- Its place in the window manager's list: Windows counts otherwise.
+			local mine = shown()
+			local monitor = if props.monitor ~= "all" and #mine == 1 then mine[1].index else nil
 			if delta > 0 then
 				workspaces:focus_previous(monitor)
 			else

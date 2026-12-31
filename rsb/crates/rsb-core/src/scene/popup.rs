@@ -1,3 +1,4 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! Popup, menu and tooltip surfaces: the popups a scene finds in its trees,
 //! and the scene of one popup surface (its tree, open state, natural size).
 
@@ -56,6 +57,8 @@ pub(super) struct PopupScene {
     pub dropped_press: bool,
     /// Where the root's border box starts in the surface.
     pub offset: PointF,
+    /// How tall it is, open and settled.
+    pub full: f32,
     /// A throw-away scene that measures the open, settled popup.
     pub probe: bool,
 }
@@ -98,6 +101,7 @@ impl Scene {
             settled_seen: false,
             dropped_press: false,
             offset: PointF::default(),
+            full: 0.0,
             probe: false,
         });
         s.root_idx = 2;
@@ -187,7 +191,7 @@ impl Scene {
         let n = self.probe(text);
         self.natural = Some(n);
         if let Some(p) = &mut self.popup {
-            p.offset = n.offset;
+            (p.offset, p.full) = (n.offset, n.boxed.h);
         }
         n
     }

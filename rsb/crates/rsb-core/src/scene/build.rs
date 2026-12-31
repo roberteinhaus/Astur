@@ -849,6 +849,9 @@ impl Scene {
         if bar.floating {
             bar_classes.push(Arc::from("floating"));
         }
+        if bar.position == crate::config::Position::Bottom {
+            bar_classes.push(Arc::from("bottom"));
+        }
         if self.env.fullscreen {
             bar_classes.push(Arc::from("fullscreen"));
         }

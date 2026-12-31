@@ -23,7 +23,8 @@ env:
   # Neither helps a fresh runner, and both swell the build and its cache.
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
-  RUSTFLAGS: "-D warnings"
+  # Replaces .cargo/config.toml, so what that sets is repeated here.
+  RUSTFLAGS: "-D warnings -C target-feature=+crt-static"
 
 jobs:
   check:
@@ -51,8 +52,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-astur-nodebug-${{ hashFiles('Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-astur-nodebug-
+          key: ${{ runner.os }}-astur-static-${{ hashFiles('Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-astur-static-
 
       - name: Version consistency
         run: .\.github\check-versions.ps1
@@ -70,6 +71,9 @@ jobs:
       # panic=abort, which is what users actually run.
       - name: Build release
         run: cargo build --release --workspace --locked
+
+      - name: Check what the exes need
+        run: .\.github\check-imports.ps1 target\release\astur.exe target\release\astur-settings.exe
 
   # RSB (the bar) is its own Cargo workspace in rsb/: its release profile
   # unwinds, because Luau script errors cross Rust frames, and Astur's aborts.
@@ -112,8 +116,8 @@ jobs:
             ~/.cargo/git
             rsb/target
           # Cargo.toml too: its profiles change what is built (mlua-sys at opt-level 2).
-          key: ${{ runner.os }}-rsb-test-${{ matrix.part }}-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-rsb-test-${{ matrix.part }}-
+          key: ${{ runner.os }}-rsb-static-test-${{ matrix.part }}-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-rsb-static-test-${{ matrix.part }}-
 
       # GitHub's runners run as an administrator, and RSB refuses settings
       # writes from one; its test builds can be told to treat the run as a
@@ -150,8 +154,8 @@ jobs:
             ~/.cargo/git
             rsb/target
           # Cargo.toml too: its profiles change what is built (mlua-sys at opt-level 2).
-          key: ${{ runner.os }}-rsb-build-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
-          restore-keys: ${{ runner.os }}-rsb-build-
+          key: ${{ runner.os }}-rsb-static-build-${{ hashFiles('rsb/Cargo.lock', 'rsb/Cargo.toml') }}
+          restore-keys: ${{ runner.os }}-rsb-static-build-
 
       - name: Format
         run: cargo fmt --all --check
@@ -161,3 +165,6 @@ jobs:
 
       - name: Build release
         run: cargo build --release --workspace --locked
+
+      - name: Check what the exe needs
+        run: ..\.github\check-imports.ps1 target\release\rsb.exe

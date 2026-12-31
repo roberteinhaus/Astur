@@ -35,7 +35,8 @@ no required config. Core hooks:
   Shared: `Config::workspaces_on` says which monitor has which
   (`workspaces_2_monitors` / `workspaces_3_monitors`, else spread evenly), and
   `Manager::arrange` moves whole `Workspace`s by their `number` when screens or
-  that setting change; `display_settled` puts right what Windows does after. The
+  that setting change; `display_settled` puts right what Windows does after, and
+  `float_bring` takes untiled windows along (nothing else places them). The
   key of the workspace you are on goes back (`workspace_back_and_forth`,
   `Manager::or_back`); IPC `switch` / `move` never do (`Cmd::GoTo` / `SendTo`).
 - **Per-monitor status bar** (workspace pills, title, clock, CPU/RAM/battery,
@@ -165,6 +166,9 @@ queues. Keep it that way — do not move work onto the hooks (main thread).
 - **Focus-follow worker**, **config watcher**, **launcher**, **sysmenu**,
   **icon/file-search workers**, **IPC**, **YASB**, **hook watchdog**,
   **exit watchdog** (spawned only once an exit restore starts) — as named.
+  The first sleeps while its setting is off, YASB on one event (`yasb::WAKE`:
+  the model changed, or `WSAEventSelect` on its sockets). No idle polling: two
+  16 ms loops were most of Astur's idle CPU before 4.0.1.
 - **Focus sink** (`focus_sink_thread`, thread "focus-sink") — owns one hidden
   `astur_sink` window and pumps it. The manager's loop tail
   (`claim_empty_focus`) makes it the foreground when Astur's focus turns to

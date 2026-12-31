@@ -78,7 +78,7 @@ longitude = 151.67
 | `reserve` | bar | register as an appbar so maximised windows stay clear |
 | `fullscreen` | bar | `below` drops under a fullscreen window, `hide` hides, `stay` stays on top |
 | `left`, `center`, `right` | bar | widget refs in each zone |
-| `center_on` | bar | a widget ref of `center` whose middle is the middle of the bar; the zone is laid out around it and moved only as far as the left and right zones need. Not in `center`: a warning, and the zone is centred as a whole |
+| `center_on` | bar | a widget ref of `center` whose middle is the middle of the bar; the zone is laid out around it and moved only as far as the left and right zones need. On a bar too narrow for all, the left zone is cut first then. Not in `center`: a warning, and the zone is centred as a whole |
 
 **Widget refs.** `clock` is the built-in or a file `widgets\clock.luau` (your
 file wins). `clock#utc` is a second instance of `clock`: the plain
@@ -163,7 +163,7 @@ a typo shows. Time formats are described under `rsb.time.format`.
 | Preset | What it is |
 |---|---|
 | `soft` | the default: quiet rounded capsules with 6 px of wallpaper above, Segoe UI 13 px, Fluent icons, one soft accent, the programs of each workspace as icons, the PC's state in one capsule on the right. The same panels as `default`, rounded; the middle capsule widens into the dashboard |
-| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them. The default look before 4.0, kept under its own name |
+| `default` | chevron segments hanging from the top edge in three colour steps and an accent, JetBrains Mono 14 px, SVG icons, plain workspace labels with the icons of their programs, the button in the middle centred on the bar (`center_on`), dark or light with Windows. The window is 36 px tall and draws nothing itself: the segments start 10 px down, so the wallpaper shows above them. The default look before 4.0, kept under its own name |
 | `fluent` | full width, translucent, dark or light with Windows, Segoe UI 13 px, Fluent icons, accent pills for workspaces: the first default look, kept under its own name |
 | `astur-classic` | Astur's own bar: height 28, Segoe UI at 14 px, Astur's dark (`#C0CAF5` on `#1A1B26`, accent `#66AAFF`) and light (`#1B1E24` on `#ECEEF2`, accent `#336382`) colours, semibold text, workspaces left, title in the middle, `cpu memory volume battery clock` right, text labels `CPU`, `RAM`, `VOL`, `BAT` instead of icons (`VOL MUTE` while muted), square 34 px workspace pills with no gap and no outline, 16 px between widgets, 8 px at the edges. Differences that remain: the dark palette is the base and the light one follows the Windows theme (Astur's own default is dark unless its theme setting says otherwise); the title is centred on the bar, not in the space left between the zones; Astur's layout indicator has no RSB widget and is left out. Astur's "inactive" colour is below 4.5:1 contrast, so empty workspace labels use a lighter or darker shade |
 | `glass` | floating (margin 8, radius 12), acrylic backdrop with a translucent fallback colour, each zone a pill, no shadow on the bar (the window edge would cut it) |
@@ -377,6 +377,7 @@ to 1000. A widget can run one from Luau with the `animate` prop
 (`rsb.animate`).
 
 Classes the engine and the widgets provide: `bar.<name>`, `bar.floating`,
+`bar.bottom` (`position = "bottom"`),
 `bar.fullscreen` (a fullscreen app is in front and the bar `stay`s), `widget.stopped`
 (the widget shows a plate), and on a widget's own root element `.stale` (set by
 the widget), `.error` (set by RSB for ten seconds after a handler failed; the
