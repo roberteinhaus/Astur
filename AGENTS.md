@@ -147,7 +147,9 @@ queues. Keep it that way — do not move work onto the hooks (main thread).
   Idle unless those widgets are listed.
 - **Disk writers** (`state_worker`, `mru_worker`, `rescue_worker`) — the
   manager only fills a latest-wins slot; the disk I/O (state, launcher MRU,
-  `rescue.lst`) runs here, so a slow disk never delays a command.
+  `rescue.lst`) runs here, so a slow disk never delays a command. These files
+  use the same atomic replacement as Settings. The rescue worker retries a
+  failed update even at idle; a newer request or graceful exit supersedes it.
 - **Focus-follow worker**, **config watcher**, **launcher**, **sysmenu**,
   **icon/file-search workers**, **IPC**, **YASB**, **hook watchdog**,
   **exit watchdog** (spawned only once an exit restore starts) — as named.

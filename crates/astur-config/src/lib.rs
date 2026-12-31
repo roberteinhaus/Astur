@@ -3108,6 +3108,35 @@ pub fn read_existing(path: &std::path::Path) -> Result<Option<String>, ConfigRea
     }
 }
 
+/// Replace a config or state file whole or not at all. Flush a sibling
+/// before renaming over the target (on the same volume). Follow an existing
+/// symlink, and never truncate or clean up somebody else's staging file.
+pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let path = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        Err(e) => return Err(e),
+    };
+    let mut tmp = path.as_os_str().to_owned();
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    tmp.push(format!(".{}.{id}.tmp", std::process::id()));
+    let tmp = PathBuf::from(tmp);
+    let mut file = std::fs::File::create_new(&tmp)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|_| file.sync_all());
+    drop(file);
+    let result = written.and_then(|_| std::fs::rename(&tmp, &path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Read a config file, writing `default` the first time it is missing (and
 /// only then: see `read_existing`).
 fn read_or_create(path: &std::path::Path, default: &str) -> Result<String, ConfigReadError> {
