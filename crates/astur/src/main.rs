@@ -20052,26 +20052,23 @@ fn apply_bar_statics(cfg: &Config) {
 
 /// Startup config load. A file that exists but cannot be read is usually an
 /// editor mid-save holding it open, which clears in milliseconds, so retry
-/// briefly; after that run on the built-in defaults WITHOUT writing anything
-/// (the user's file is still there) and hand the error back to be logged once
-/// the log level is known. `config_watcher(true)` then keeps retrying it.
+/// briefly; after that use defaults only for the failed file and report the
+/// error once the log level is known. `config_watcher(true)` keeps retrying.
 fn load_config_for_startup() -> (Config, Option<config::ConfigReadError>) {
-    let mut last_err = None;
-    for attempt in 0..4 {
-        if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(50));
+    let mut loaded = config::load_startup_config();
+    for _ in 0..3 {
+        if loaded.1.is_none() {
+            break;
         }
-        match load_config() {
-            Ok(cfg) => return (cfg, None),
-            Err(e) => last_err = Some(e),
-        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        loaded = config::load_startup_config();
     }
-    (config::default_config(), last_err)
+    loaded
 }
 
 /// Quiet time after the last change to a config file before it is read. It
-/// must span the settings GUI's back-to-back writes of both files (each a
-/// truncate then a write): see review B-10 in `config_watcher`.
+/// must span the settings GUI's back-to-back replacements of both files:
+/// see review B-10 in `config_watcher`.
 const CONFIG_QUIET: std::time::Duration = std::time::Duration::from_millis(120);
 /// With change notifications working, still compare mtimes this often, for a
 /// notification lost to a buffer overflow or never sent by a network share.
@@ -20252,11 +20249,8 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
     let wm = config_path("ASTUR_CONFIG", "astur.conf");
     let nav = config_path("ASTUR_NAVBAR", "navbar.conf");
     let mtime = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let mut last: (Option<SystemTime>, Option<SystemTime>) = if unread {
-        (None, None)
-    } else {
-        (mtime(&wm), mtime(&nav))
-    };
+    // No successful load is distinct from two missing files (both mtimes None).
+    let mut last = (!unread).then(|| (mtime(&wm), mtime(&nav)));
     // On-disk version whose read last failed, so a file that stays unreadable
     // (a UTF-16 save) logs once rather than every check.
     let mut failed: Option<(Option<SystemTime>, Option<SystemTime>)> = None;
@@ -20303,7 +20297,7 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
         // poll came round: the mtimes decide whether anything changed.
         let settled = debounce.due.take().is_some();
         let seen = (mtime(&wm), mtime(&nav));
-        if seen == last {
+        if Some(seen) == last && failed.is_none() {
             continue;
         }
         if !settled {
@@ -20332,7 +20326,7 @@ fn config_watcher(unread: bool, mut login: Option<bool>) {
                 continue;
             }
         };
-        last = seen;
+        last = Some(seen);
         failed = None;
         if cfg.auto_launch != login {
             login = cfg.auto_launch;
@@ -26669,7 +26663,7 @@ fn main() {
         let cfg_unread = cfg_err.is_some();
         apply_hook_config(&cfg); // also applies log_level, so log after this
         if let Some(e) = cfg_err {
-            log_error!("running on built-in defaults, config file left untouched: {e}");
+            log_error!("using built-in defaults for unavailable config files: {e}");
         }
         match moved {
             Some((from, to, Ok(()))) => {

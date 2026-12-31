@@ -28,6 +28,10 @@ A free, portable tiling window manager for Windows 10 and 11, written in Rust.
   `%APPDATA%\Astur\astur.conf`. When `astur-settings.exe` is absent (portable
   build), opening Settings opens `astur.conf` in your default editor.
 
+If Astur cannot read or create `astur.conf` or `navbar.conf` at startup, it
+uses defaults for that file only. A failed live reload keeps the last working
+settings. Astur logs the error and retries.
+
 ## Install
 
 Download from the [latest release](https://github.com/Page011/Astur/releases/latest):
