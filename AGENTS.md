@@ -26,6 +26,11 @@ no required config. Core hooks:
   layout is exposed through `yasb.rs` (`query monitors`, pipe `layouts`).
   Layout is per workspace (`Manager::layout`: runtime switch, else
   `workspace_layouts`, else the monitor's `monitor_layouts` / `layout`).
+- **Fill the workspace** (Alt+F, `Workspace.fullscreen`): that window gets the
+  rect it would have alone, the others keep their slots under it. It ends when
+  another tiled window gets the focus or a command acts on the layout
+  (`acts_on_layout`). **Float** (Alt+T): `Manager.float_spots` keeps where a
+  window last floated, and it floats there again.
 - **Up to 20 virtual workspaces** (`MAX_WORKSPACES`), shared or per-monitor.
   Shared: `Config::workspaces_on` says which monitor has which
   (`workspaces_2_monitors` / `workspaces_3_monitors`, else spread evenly), and

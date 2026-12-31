@@ -237,8 +237,9 @@ pub struct Config {
     pub key_shrink_master: u32,  // Alt+<key> shrink the master area (default H)
     pub key_grow_master: u32,    // Alt+<key> grow the master area (default L)
     pub key_promote_master: u32, // Alt+<key> promote focused window to master (default M)
-    pub key_toggle_tiling: u32,  // Alt+<key> toggle tiling on/off (default T)
-    pub key_toggle_float: u32,   // Alt+<key> toggle floating for focused window (default F)
+    pub key_toggle_tiling: u32,  // Alt+<key> toggle tiling on/off (default G)
+    pub key_toggle_float: u32,   // Alt+<key> toggle floating for focused window (default T)
+    pub key_toggle_fullscreen: u32, // Alt+<key> focused window over the whole workspace (default F)
     pub key_close_window: u32,   // Alt+<key> close the focused window (default W)
     pub key_cycle_width: u32,    // Alt+<key> scrolling: cycle width, +Shift height (default R)
     pub key_center_column: u32,  // Alt+<key> scrolling: centre focused column (default C)
@@ -1401,19 +1402,20 @@ impl Config {
             bar_show_battery: true,
             ignore_classes: Vec::new(),
             float_classes: Vec::new(),
-            key_focus_next: 0x4A,     // J
-            key_focus_prev: 0x4B,     // K
-            key_shrink_master: 0x48,  // H
-            key_grow_master: 0x4C,    // L
-            key_promote_master: 0x4D, // M
-            key_toggle_tiling: 0x54,  // T
-            key_toggle_float: 0x46,   // F
-            key_close_window: 0x57,   // W
-            key_cycle_width: 0x52,    // R
-            key_center_column: 0x43,  // C
-            key_consume_left: 0xDB,   // [ (VK_OEM_4)
-            key_consume_right: 0xDD,  // ] (VK_OEM_6)
-            key_cycle_layout: 0x59,   // Y
+            key_focus_next: 0x4A,        // J
+            key_focus_prev: 0x4B,        // K
+            key_shrink_master: 0x48,     // H
+            key_grow_master: 0x4C,       // L
+            key_promote_master: 0x4D,    // M
+            key_toggle_tiling: 0x47,     // G
+            key_toggle_float: 0x54,      // T
+            key_toggle_fullscreen: 0x46, // F
+            key_close_window: 0x57,      // W
+            key_cycle_width: 0x52,       // R
+            key_center_column: 0x43,     // C
+            key_consume_left: 0xDB,      // [ (VK_OEM_4)
+            key_consume_right: 0xDD,     // ] (VK_OEM_6)
+            key_cycle_layout: 0x59,      // Y
             main_key: MainKey::LAlt,
             theme: "dark".to_string(),
             accent_windows: false,
@@ -1765,7 +1767,7 @@ workspaces_3_monitors =
 
 # Keys (with LEFT ALT) that select workspaces 1, 2, 3, ... in order. Add Shift
 # to MOVE the focused window to that workspace instead. Avoid the fixed binds
-# (J K H L M T F W R C [ ], arrows, Enter, Space, Home, End): a fixed bind wins
+# (J K H L M G T W R C [ ], arrows, Enter, Space, Home, End): a fixed bind wins
 # and that workspace gets no key. Example for Alt+Q/E/Y = ws 1/2/3:
 #   workspace_keys = Q E Y U I O
 # keys
@@ -1781,7 +1783,7 @@ workspace_names = Web, Code, Chat, Files, Media
 # Optional compact pills. Text, symbols from selected font, or icon-font glyphs.
 workspace_icons =
 
-# Tile windows automatically on launch (Alt+T toggles at runtime).  bool
+# Tile windows automatically on launch (Alt+G toggles at runtime).  bool
 start_tiled = true
 
 # Tiling layout.
@@ -2196,7 +2198,7 @@ extra_hotkeys = ALT+GRAVE|scratchpad|
 main_key = lalt
 #   Alt + left-drag      move window under cursor (drops back into the tiling)
 #   Alt + right-drag     resize nearest corner (red bracket marker)
-#   Alt+T                toggle tiling on/off (floating mode; workspaces kept)
+#   Alt+G                toggle tiling on/off (floating mode; workspaces kept)
 #   Alt+J / Alt+K        focus next / previous window in the stack
 #   Alt+Shift+J / K      swap window order in the stack
 #   Alt+arrows           focus window by direction (cursor follows)
@@ -2206,7 +2208,10 @@ main_key = lalt
 #                        dwindle layout: shrink / grow the focused window's split;
 #                        mosaic: the focused window 10% smaller / bigger
 #   Alt+Y / Alt+Shift+Y  next / previous layout of this workspace
-#   Alt+F                toggle floating for the focused window
+#   Alt+F                focused window over the whole workspace, gaps kept, and
+#                        back; ends when another tiled window takes the focus
+#   Alt+T                toggle floating for the focused window; it floats again
+#                        where it last did, at that size
 #   Alt+W                close the focused window
 #   Alt+Enter            launch terminal
 #   Alt+Shift+Enter      launch browser
@@ -2229,7 +2234,7 @@ main_key = lalt
 #   Alt+C                centre the focused column
 #   Alt+[ / Alt+]        pull the window into the column left / right; if it
 #                        shares a column, push it out into its own on that side
-#   Alt+Shift+T          toggle the column between stacked and tabbed
+#   Alt+Shift+G          toggle the column between stacked and tabbed
 #   Alt+Home / End       focus first / last column (+Shift: move column there)
 #   Alt+wheel            focus column, wheel down = right (+Shift: move column);
 #                        acts on the monitor under the cursor, which stays put
@@ -2244,7 +2249,7 @@ main_key = lalt
 #   Alt+Up / Down = row above / below, Alt+Left / Right = inside the row,
 #   right-drag bottom edge = row height, side edge = share of the row.
 #
-# The letter keys above (J K H L M T F W Y, and R C [ ] for scrolling) are
+# The letter keys above (J K H L M G T F W Y, and R C [ ] for scrolling) are
 # rebindable. Each takes a single key name (see the 'keys' type at the top of
 # this file). Arrows, Home, End and Enter are fixed.  key
 key_focus_next = J
@@ -2252,8 +2257,8 @@ key_focus_prev = K
 key_shrink_master = H
 key_grow_master = L
 key_promote_master = M
-key_toggle_tiling = T
-key_toggle_float = F
+key_toggle_tiling = G
+key_toggle_float = T
 key_close_window = W
 key_cycle_width = R
 key_center_column = C
@@ -2262,6 +2267,10 @@ key_consume_right = ]
 # Alt+Y / Alt+Shift+Y: this workspace's next / previous layout. Bound after
 # the workspace keys, so a workspace key or extra hotkey on Y keeps it.
 key_cycle_layout = Y
+# Alt+F: the focused window over the whole workspace, and back. Bound last, so
+# any other key on F keeps it (a config from before 3.3 floats windows with F:
+# set key_toggle_float = T and key_toggle_tiling = G for today's defaults).
+key_toggle_fullscreen = F
 # ============================================================================
 ";
 
@@ -3746,6 +3755,11 @@ fn parse_into_from(c: &mut Config, text: &str, source: &str) {
                     c.key_toggle_float = k;
                 }
             }
+            "key_toggle_fullscreen" => {
+                if let Some(k) = key_to_vk(v) {
+                    c.key_toggle_fullscreen = k;
+                }
+            }
             "key_close_window" => {
                 if let Some(k) = key_to_vk(v) {
                     c.key_close_window = k;
@@ -4279,6 +4293,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
         key_promote_master,
         key_toggle_tiling,
         key_toggle_float,
+        key_toggle_fullscreen,
         key_close_window,
         key_cycle_width,
         key_center_column,
@@ -4409,7 +4424,7 @@ pub fn reload_groups(old: &Config, new: &Config) -> ReloadGroups {
     diff!(live: tray_icon);
     diff!(live: ignore_classes, float_classes, key_focus_next, key_focus_prev);
     diff!(live: key_shrink_master, key_grow_master, key_promote_master);
-    diff!(live: key_toggle_tiling, key_toggle_float, key_close_window);
+    diff!(live: key_toggle_tiling, key_toggle_float, key_toggle_fullscreen, key_close_window);
     diff!(live: key_cycle_width, key_center_column, key_consume_left, key_consume_right);
     diff!(live: key_cycle_layout, main_key);
     // Fail-safe: a difference none of the above caught (a field compared in
@@ -4621,6 +4636,7 @@ pub enum Action {
     ToggleTiling,
     ToggleTabbed,
     ToggleFloat,
+    ToggleFullscreen,
     CloseWindow,
     CycleWidth,
     CycleHeight,
@@ -4651,7 +4667,7 @@ pub enum Action {
 impl Action {
     /// Every action in declaration order (`ALL[a as usize] == a`), which is
     /// how a table entry stores it.
-    pub const ALL: [Action; 39] = {
+    pub const ALL: [Action; 40] = {
         use Action::*;
         [
             Launcher,
@@ -4668,6 +4684,7 @@ impl Action {
             ToggleTiling,
             ToggleTabbed,
             ToggleFloat,
+            ToggleFullscreen,
             CloseWindow,
             CycleWidth,
             CycleHeight,
@@ -4714,6 +4731,7 @@ impl Action {
             ToggleTiling => "Turn tiling on or off",
             ToggleTabbed => "Stack or tab the column",
             ToggleFloat => "Float or tile the window",
+            ToggleFullscreen => "Fill the workspace with the window",
             CloseWindow => "Close the window",
             CycleWidth => "Change the column width",
             CycleHeight => "Change the window height",
@@ -5099,6 +5117,7 @@ pub fn grow_master_key(c: &Config) -> u32 {
         c.key_consume_left,
         c.key_consume_right,
         c.key_cycle_layout,
+        c.key_toggle_fullscreen,
     ];
     let extra_on_o = c.extra_hotkeys.iter().any(|h| {
         (h.action != "scratchpad" || c.scratchpad_enabled)
@@ -5180,6 +5199,8 @@ pub fn compile_keys(c: &Config) -> Keymap {
     // After the workspace keys (new in 2.5.0): a workspace key the user
     // already had on Y keeps it, and the clash is reported here.
     k.put_builtin(c, c.key_cycle_layout, NextLayout, Some(PreviousLayout));
+    // New in 3.3.0, the same way: F floated windows before.
+    k.put_builtin(c, c.key_toggle_fullscreen, ToggleFullscreen, None);
     k
 }
 
@@ -5792,6 +5813,22 @@ outer_gap = 4
             .map(|i| i.level)
             .collect();
         assert_eq!(clash, [Level::Warn]);
+    }
+
+    #[test]
+    fn fullscreen_is_on_f_unless_an_older_config_floats_with_it() {
+        let m = keymap(&default_config());
+        assert_eq!(m[&(MOD_ALT, 0x46)], (Action::ToggleFullscreen, 0));
+        assert_eq!(m[&(MOD_ALT, 0x54)], (Action::ToggleFloat, 0));
+        assert_eq!(m[&(MOD_ALT, 0x47)], (Action::ToggleTiling, 0));
+        // The lines every file from before 3.3 has: they keep their meaning,
+        // and Settings says why fullscreen has no key.
+        let old = parse_text("key_toggle_tiling = T\nkey_toggle_float = F");
+        let m = keymap(&old);
+        assert_eq!(m[&(MOD_ALT, 0x46)], (Action::ToggleFloat, 0));
+        assert_eq!(m[&(MOD_ALT, 0x54)], (Action::ToggleTiling, 0));
+        let issues = compile_keys(&old).issues;
+        assert!(issues.iter().any(|i| i.action == Action::ToggleFullscreen));
     }
 
     #[test]

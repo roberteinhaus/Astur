@@ -71,7 +71,8 @@ Alt is Left Alt. Change it in Settings > Shortcuts.
 | Alt+arrows | Focus that way (with Shift: move the window) |
 | Alt+H / Alt+L | Shrink / grow |
 | Alt+Y | Next layout |
-| Alt+F | Float / tile the window |
+| Alt+F | Fill the workspace with the window, and back |
+| Alt+T | Float / tile the window (it floats again where it last did) |
 | Alt+W | Close the window |
 | Alt+1 ... Alt+0 | Workspace 1 to 10 (with Shift: take the window along). The same key again goes back |
 
