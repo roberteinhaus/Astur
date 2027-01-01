@@ -427,6 +427,39 @@ pub const BAR_SPECS: &[KeySpec] = &[
     KeySpec { name: "center_on", kind: KeyKind::Text, editable: false },
 ];
 
+/// An option of a built-in widget that `rsb settings` may change, `widget.<widget>.<option>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WidgetKey {
+    pub widget: &'static str,
+    pub option: &'static str,
+    pub kind: KeyKind,
+    /// What the widget uses when neither the preset nor the user sets it.
+    pub default: Value,
+    pub label: &'static str,
+    pub help: &'static str,
+}
+
+/// The widget's own table (`options` in its module) has the same defaults; a
+/// test in rsb-script holds the two together.
+pub const WIDGET_KEYS: &[WidgetKey] = &[
+    WidgetKey {
+        widget: "workspaces",
+        option: "icons",
+        kind: KeyKind::Int { lo: 0, hi: 10 },
+        default: Value::Int(0),
+        label: "Program icons",
+        help: "How many programs a workspace shows as icons, 0 for none",
+    },
+    WidgetKey {
+        widget: "workspaces",
+        option: "hide_empty",
+        kind: KeyKind::Bool,
+        default: Value::Bool(false),
+        label: "Hide empty workspaces",
+        help: "Show only workspaces with windows, and the one you are on",
+    },
+];
+
 /// The spec of a `[[bar]]` key. Every key the parser reads has one (a test
 /// holds the two lists together), so the fallback is never used.
 pub fn bar_spec(name: &str) -> &'static KeySpec {
@@ -497,6 +530,20 @@ pub struct ConfigSources {
     pub preset: Sourced<String>,
     /// One entry per bar of the config, in order.
     pub bars: Vec<BarSources>,
+    /// One entry per `WIDGET_KEYS`, in order.
+    pub options: Vec<Sourced<Value>>,
+}
+
+/// The options of `WIDGET_KEYS` as `widgets` has them.
+fn option_sources(widgets: &BTreeMap<String, WidgetOptions>) -> Vec<Sourced<Value>> {
+    let one = |k: &WidgetKey| match widgets.get(k.widget).and_then(|w| w.values.get(k.option)) {
+        Some(v) if &*v.pos.file == "bar.toml" => {
+            Sourced { value: v.value.clone(), source: Source::User, at: Some(v.pos.clone()) }
+        }
+        Some(v) => Sourced { value: v.value.clone(), source: Source::Preset, at: None },
+        None => Sourced::default_of(k.default.clone()),
+    };
+    WIDGET_KEYS.iter().map(one).collect()
 }
 
 impl ConfigSources {
@@ -504,6 +551,7 @@ impl ConfigSources {
     pub fn all_default(config: &Config) -> ConfigSources {
         ConfigSources {
             preset: Sourced::default_of(config.preset.clone()),
+            options: WIDGET_KEYS.iter().map(|k| Sourced::default_of(k.default.clone())).collect(),
             bars: config
                 .bars
                 .iter()
@@ -1179,12 +1227,13 @@ fn load_inner(
         }
         None => Sourced::default_of(preset_name.clone()),
     };
+    let options = option_sources(&widgets);
     (
         ConfigLoad {
             config: Some(Config { config_version: CONFIG_VERSION, preset: preset_name, bars, widgets }),
             diagnostics: diags,
         },
-        Some(ConfigSources { preset: preset_source, bars: bar_sources }),
+        Some(ConfigSources { preset: preset_source, bars: bar_sources, options }),
     )
 }
 

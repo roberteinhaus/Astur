@@ -112,12 +112,14 @@ running bar takes it on its pipe (see [Over the pipe](#over-the-pipe)).
 | `bar.<bar>.height` | `bar.toml` | an integer from 16 to 128 (logical px) | `height = 40` |
 | `bar.<bar>.floating` | `bar.toml` | `true` or `false` | `floating = true` |
 | `bar.<bar>.left`, `bar.<bar>.center`, `bar.<bar>.right` | `bar.toml` | a whole list of at most 64 widget refs, or `move` / `add` / `remove` | `right = ["clock", "clock#utc"]` |
+| `widget.workspaces.icons` | `bar.toml` | an integer from 0 to 10 | `icons = 4` under `[widget.workspaces]` |
+| `widget.workspaces.hide_empty` | `bar.toml` | `true` or `false` | `hide_empty = true` there |
 | `color.accent` | `style.css` | `#rgb` or `#rrggbb` | the colours block (below) |
 
 `rsb settings schema` lists these with their limits, generated from the same
 tables the parser reads; `docs\settings-schema.json` is its committed output.
 Everything else (a bar's `name`, `monitors`, `margin`, `radius`, `reserve`,
-`fullscreen`, `center_on`, adding or removing a bar, widget options, CSS rules)
+`fullscreen`, `center_on`, adding or removing a bar, any other widget option, CSS rules)
 is changed in the files; asking for it gives `file_only`.
 
 The accent is kept as one marked block at the end of `style.css`, the same for
@@ -166,6 +168,8 @@ as `\u` escapes.
    "radius":{"value":0,"source":"default","at":null,"editable":false},
    "reserve":{"value":true,"source":"default","at":null,"editable":false},
    "fullscreen":{"value":"below","source":"default","at":null,"editable":false}}],
+ "options":{"workspaces":{"icons":{"value":4,"source":"preset","at":null,"editable":true},
+                          "hide_empty":{"value":false,"source":"default","at":null,"editable":true}}},
  "colors":{"accent":{"label":"Accent","editable":true,
    "dark":{"value":"#e5a50a","source":"user","at":"style.css:42:5","shadowed_by":null,"overridden":[]},
    "light":{"value":"#e5a50a","source":"user","at":"style.css:45:5","shadowed_by":null,
@@ -190,6 +194,7 @@ as `\u` escapes.
 | `source` | Where the value came from: `default` (nothing set it), `preset`, or `user` (a line in your file). |
 | `at` | `file:line:column` of your line when `source` is `user`, else null. |
 | `editable` | Whether `set` can change it (the keys in the table above). |
+| `options` | The widget options that can be set, by widget: `workspaces` has `icons` and `hide_empty`, each as `{value, source, at, editable}`; null when `bar.toml` does not parse. |
 | `colors` | `{accent: {...}}`; null when the style files do not parse. |
 | `colors.accent.label`, `colors.accent.editable` | `"Accent"`, and whether `set color.accent` works (true). |
 | `colors.accent.dark`, `colors.accent.light` | The accent in each scheme: `value` (`#rrggbb`, or null), `source`, `at`. |
@@ -205,7 +210,7 @@ it shows an older version (it kept the last good one, or has not reloaded yet),
 and null when the bar reads another folder. `diagnostics` is the number of
 problems the bar is showing, and `config_dir` the folder it reads.
 
-A broken file nulls only what it feeds: `bar.toml` feeds `preset` and `bars`,
+A broken file nulls only what it feeds: `bar.toml` feeds `preset`, `bars` and `options`,
 `style.css` and the files it imports feed `colors`. The other file's fields
 stay.
 

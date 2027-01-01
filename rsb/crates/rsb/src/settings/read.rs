@@ -1,9 +1,10 @@
+// Modified by Robert Einhaus in 2026 (fork of Page011/Astur).
 //! The read verbs: `get`, `presets`, `widgets`, `schema` and `log`.
 
 use std::collections::BTreeMap;
 
 use rsb_core::config::{
-    BarSources, ConfigSources, FullscreenMode, MonitorSelector, Position, Sourced, WidgetRef, ZoneItem,
+    BarSources, ConfigSources, FullscreenMode, MonitorSelector, Position, Sourced, WIDGET_KEYS, WidgetRef, ZoneItem,
 };
 use rsb_core::contract::{ConfigFile, ErrorCode, Reply, Request, SettingsError, Source};
 use serde_json::{Value, json};
@@ -103,6 +104,21 @@ fn accent_json(a: &AccentView) -> Value {
     }})
 }
 
+/// The widget options that can be set, by widget: `{"workspaces":{"icons":{...}}}`.
+fn options_json(s: &ConfigSources) -> Value {
+    let mut all = serde_json::Map::new();
+    for (k, v) in WIDGET_KEYS.iter().zip(&s.options) {
+        let widget = all.entry(k.widget).or_insert_with(|| json!({}));
+        widget[k.option] = json!({
+            "value": v.value.to_json(),
+            "source": source_name(v.source),
+            "at": v.at.as_ref().map(ToString::to_string),
+            "editable": true,
+        });
+    }
+    Value::Object(all)
+}
+
 /// The bars a request names: all, or the one whose name (first) or index
 /// matches.
 fn pick_bars<'a>(
@@ -174,6 +190,7 @@ pub fn get(req: &Request, ctx: &Ctx, be: &dyn Backend) -> Reply {
         "files": files,
         "preset": preset,
         "bars": bars,
+        "options": loaded.sources.as_ref().map_or(Value::Null, options_json),
         "colors": loaded.accent.as_ref().map_or(Value::Null, accent_json),
         "high_contrast": be.high_contrast(),
         "bar": bar,

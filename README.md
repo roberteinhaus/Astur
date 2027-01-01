@@ -23,6 +23,9 @@ A free, portable tiling window manager for Windows 10 and 11, written in Rust.
   two and one with three monitors; plug one in or out and they move, each with
   its windows ([how](#several-monitors)).
 - Hold Alt and drag anywhere on a window to move it, or right-drag to resize it.
+- Pin a window, a call for example, and it stays on top on every workspace.
+- When Astur starts again, after an update for example, every open window is back
+  on its workspace.
 - A status bar on every monitor: RSB, which shows each workspace with the icons
   of its programs, and which you can restyle, give your own widgets
   ([how](https://github.com/roberteinhaus/Astur/blob/main/rsb/docs/tutorial.md))
@@ -76,8 +79,10 @@ Alt is Left Alt. Change it in Settings > Shortcuts.
 | Alt+Y | Next layout |
 | Alt+F | Fill the workspace with the window, and back |
 | Alt+T | Float / tile the window (it floats again where it last did) |
+| Alt+P | Pin the window: on top, on every workspace (again: back) |
 | Alt+W | Close the window |
 | Alt+1 ... Alt+0 | Workspace 1 to 10 (with Shift: take the window along). The same key again goes back |
+| Alt+F1 | Every shortcut at a glance |
 
 Every other key and option is in Settings, and commented in `astur.conf`.
 

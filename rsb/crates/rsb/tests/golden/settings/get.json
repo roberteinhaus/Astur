@@ -132,6 +132,22 @@
   "high_contrast": "bool",
   "kind": "string",
   "ok": "bool",
+  "options": {
+    "workspaces": {
+      "hide_empty": {
+        "at": "null",
+        "editable": "bool",
+        "source": "string",
+        "value": "bool"
+      },
+      "icons": {
+        "at": "null",
+        "editable": "bool",
+        "source": "string",
+        "value": "number"
+      }
+    }
+  },
   "preset": {
     "at": "string",
     "source": "string",

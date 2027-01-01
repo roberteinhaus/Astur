@@ -143,14 +143,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetDesktopWindow, GetLayeredWindowAttributes, GetMessageW, GetShellWindow, GetWindowRect,
     IsZoomed, RegisterClassW, SetCursorPos, SetLayeredWindowAttributes, SetWindowPos,
     SetWindowsHookExW, ShowWindow, TranslateMessage, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT,
-    GA_ROOTOWNER, HC_ACTION, HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, LAYERED_WINDOW_ATTRIBUTES_FLAGS,
-    LLKHF_INJECTED, LWA_ALPHA, MSG, MSLLHOOKSTRUCT, SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN,
-    WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    GA_ROOTOWNER, HC_ACTION, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, KBDLLHOOKSTRUCT,
+    LAYERED_WINDOW_ATTRIBUTES_FLAGS, LLKHF_INJECTED, LWA_ALPHA, MSG, MSLLHOOKSTRUCT,
+    SET_WINDOW_POS_FLAGS, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING,
+    SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WNDCLASSW, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 // --- tiling additions -----------------------------------------------------
@@ -200,9 +200,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SPI_GETFOREGROUNDLOCKTIMEOUT, SPI_GETWORKAREA, SPI_SETDESKWALLPAPER,
     SPI_SETFOREGROUNDLOCKTIMEOUT, SPI_SETWORKAREA, SW_SHOW, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOWPLACEMENT, WINDOW_EX_STYLE, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_ENDSESSION, WM_ERASEBKGND, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WM_USER, WS_CAPTION,
-    WS_CHILD, WS_THICKFRAME,
+    WINEVENT_SKIPOWNPROCESS, WM_CLIPBOARDUPDATE, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_DPICHANGED, WM_ENDSESSION, WM_ERASEBKGND, WM_PAINT, WM_SETTINGCHANGE, WM_TIMER, WM_USER,
+    WS_CAPTION, WS_CHILD, WS_THICKFRAME,
 };
 
 // =========================================================================
@@ -1554,6 +1554,8 @@ fn bind_cmd(action: config::Action, arg: u16) -> Option<Cmd> {
         A::ToggleTabbed => Cmd::ToggleTabbed,
         A::ToggleFloat => Cmd::ToggleFloat,
         A::ToggleFullscreen => Cmd::ToggleFullscreen,
+        A::TogglePin => Cmd::TogglePin,
+        A::ShowKeys => Cmd::ShowKeys,
         A::CloseWindow => Cmd::CloseFocused,
         A::CycleWidth => Cmd::CycleWidth,
         A::CycleHeight => Cmd::CycleHeight,
@@ -1858,6 +1860,17 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
             // Clear the auto-repeat guard on release.
             if up && (kb.vkCode as usize) < 256 {
                 PRESSED[kb.vkCode as usize].store(false, Ordering::Relaxed);
+            }
+            // The shortcut overview goes at the next key, which does what it
+            // always does (Esc only this). Not the key that opened it, held.
+            if KEYS_OPEN.load(Ordering::Relaxed) && down && !is_modifier_vk(kb.vkCode) {
+                let held = PRESSED.get(kb.vkCode as usize);
+                if !held.is_some_and(|p| p.load(Ordering::Relaxed)) {
+                    keys_dismiss();
+                    if kb.vkCode == VK_ESCAPE.0 as u32 {
+                        return LRESULT(1);
+                    }
+                }
             }
             // System-menu capture mode: route nav keys to the power menu while open.
             if SYSMENU_OPEN.load(Ordering::Relaxed) {
@@ -2322,6 +2335,10 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             }
         }
     }
+    if KEYS_OPEN.load(Ordering::Relaxed) && matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        keys_dismiss();
+        return suppress;
+    }
     if SYSMENU_OPEN.load(Ordering::Relaxed) {
         let inside = pt.x >= SYSMENU_RECT_L.load(Ordering::Relaxed)
             && pt.x < SYSMENU_RECT_R.load(Ordering::Relaxed)
@@ -2720,6 +2737,10 @@ enum Cmd {
     ToggleFloat,
     /// The focused window over the whole workspace, and back.
     ToggleFullscreen,
+    /// The focused window on top on every workspace of its monitor, and back.
+    TogglePin,
+    /// The overview of every shortcut.
+    ShowKeys,
     CloseFocused,
     /// This window was minimized or restored: re-tile its own monitor, if it
     /// is tiled there (`retile_for_target`, resolved when processed).
@@ -2830,6 +2851,8 @@ impl Cmd {
             Cmd::ToggleTiling => "ToggleTiling",
             Cmd::ToggleFloat => "ToggleFloat",
             Cmd::ToggleFullscreen => "ToggleFullscreen",
+            Cmd::TogglePin => "TogglePin",
+            Cmd::ShowKeys => "ShowKeys",
             Cmd::CloseFocused => "CloseFocused",
             Cmd::RetileFor(_) => "RetileFor",
             Cmd::RefreshMonitors => "RefreshMonitors",
@@ -5110,6 +5133,30 @@ enum SwitchStep {
     Stop,
 }
 
+/// Where a window was when Astur last ran: a `window=` line of `state.conf`.
+#[derive(Clone, PartialEq, Debug)]
+struct Place {
+    pid: u32,
+    class: String,
+    /// Its workspace's number.
+    number: usize,
+    floating: bool,
+    /// Pinned, and whether it was a tile before that.
+    pinned: Option<bool>,
+    /// Its place among the lines: the order of the windows in the layout.
+    order: usize,
+}
+
+/// A pinned window, and what it goes back to.
+#[derive(Clone, Copy)]
+struct Pin {
+    h: isize,
+    /// It was always on top before.
+    topmost: bool,
+    /// It was a tile before.
+    tiled: bool,
+}
+
 struct Manager {
     monitors: Vec<Monitor>,
     focused_mon: usize,
@@ -5129,6 +5176,16 @@ struct Manager {
     /// floated: its window rect, that monitor's work area and the DPI the size
     /// is in. It floats there again. Pruned on destroy, not persisted.
     float_spots: HashMap<isize, (RECT, RECT, u32)>,
+    /// Windows on every workspace of their monitor (Alt+P). Each floats in one
+    /// workspace like any other, and goes along to the one shown (`pins_follow`).
+    pinned: Vec<Pin>,
+    /// Where the windows were when Astur last ran (`state.conf`), until each
+    /// is adopted again, and when this run began: a window that comes up long
+    /// after is one the user just opened, and shows where they are.
+    places: HashMap<isize, Place>,
+    started: Instant,
+    /// What `queue_manager_state` last saved.
+    saved: u64,
     // HMONITOR a launched terminal/browser should land on (the cursor's monitor at
     // launch time); consumed by the next Add. 0 = none.
     pending_launch_mon: isize,
@@ -5158,6 +5215,10 @@ impl Manager {
             minimized: Vec::new(),
             unplugged: None,
             float_spots: HashMap::new(),
+            pinned: Vec::new(),
+            places: HashMap::new(),
+            started: Instant::now(),
+            saved: 0,
             pending_launch_mon: 0,
             natural: HashMap::new(),
             hidden_width: HashMap::new(),
@@ -5540,6 +5601,24 @@ impl Manager {
         };
         self.insert_window(h, to_mi, to_wi, at, was_floating);
         true
+    }
+
+    /// Monitor `mi` shows workspace `to` next: its pinned windows go there, as
+    /// they are and without taking the focus. One that fills its workspace
+    /// stops doing so. Model only: they stay on the screen all the while.
+    fn pins_follow(&mut self, mi: usize, to: usize) {
+        for Pin { h, .. } in self.pinned.clone() {
+            let Some((at, wi)) = self.locate(h).filter(|&(at, wi)| at == mi && wi != to) else {
+                continue;
+            };
+            if self.monitors[at].workspaces[wi].fullscreen == h {
+                unsafe { end_fullscreen(self, at, wi) };
+            }
+            let focused = self.monitors[mi].workspaces[to].focused;
+            if self.move_window(h, mi, to, None) && focused != 0 {
+                self.monitors[mi].workspaces[to].focused = focused;
+            }
+        }
     }
 
     /// #56: the strip forgets `h` with its column when its app hides it;
@@ -6613,14 +6692,6 @@ fn hex_decode(value: &str) -> Option<String> {
     String::from_utf8(bytes?).ok()
 }
 
-fn load_active_state() -> Vec<usize> {
-    let path = config_path("ASTUR_STATE", "state.conf");
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    parse_active_state(&text)
-}
-
 fn parse_active_state(text: &str) -> Vec<usize> {
     text.lines()
         .find_map(|line| line.strip_prefix("active="))
@@ -6634,18 +6705,83 @@ fn parse_active_state(text: &str) -> Vec<usize> {
         .unwrap_or_default()
 }
 
-fn queue_manager_state(mgr: &Manager) {
+/// After every command: the shown workspaces, and which windows are where, for
+/// the next start of Astur (an update, a crash). Writes only what changed.
+fn queue_manager_state(mgr: &mut Manager) {
+    use std::hash::{Hash, Hasher};
     if !mgr.cfg.persist_state {
         return;
     }
-    let active = mgr
-        .monitors
-        .iter()
-        .map(|monitor| monitor.active.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    *STATE_REQ.lock().unwrap() = Some(format!("version=1\nactive={active}\n"));
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    for m in &mgr.monitors {
+        m.active.hash(&mut hash);
+        for ws in &m.workspaces {
+            (ws.number, &ws.windows, &ws.floating).hash(&mut hash);
+        }
+    }
+    for pin in &mgr.pinned {
+        (pin.h, pin.tiled).hash(&mut hash);
+    }
+    let hash = hash.finish();
+    if std::mem::replace(&mut mgr.saved, hash) == hash {
+        return;
+    }
+    let active: Vec<String> = mgr.monitors.iter().map(|m| m.active.to_string()).collect();
+    let mut text = format!("version=1\nactive={}\n", active.join(","));
+    for ws in mgr.monitors.iter().flat_map(|m| &m.workspaces) {
+        for &h in &ws.windows {
+            let hwnd = hwnd_from(h);
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            let pinned = mgr.pinned.iter().find(|p| p.h == h).map(|p| p.tiled);
+            let place = Place {
+                pid,
+                class: unsafe { window_class(hwnd) },
+                number: ws.number,
+                floating: ws.floating.contains(&h),
+                pinned,
+                order: 0,
+            };
+            text += &place_line(h, &place);
+        }
+    }
+    *STATE_REQ.lock().unwrap() = Some(text);
     STATE_CV.notify_one();
+}
+
+fn place_line(h: isize, p: &Place) -> String {
+    let how = match p.pinned {
+        Some(true) => "pinned-tile",
+        Some(false) => "pinned",
+        None if p.floating => "float",
+        None => "tile",
+    };
+    format!("window={h} {} {} {how} {}\n", p.pid, p.number, p.class)
+}
+
+/// The `window=` lines of `state.conf`, by window.
+fn parse_places(text: &str) -> HashMap<isize, Place> {
+    let one = |(order, line): (usize, &str)| {
+        let mut it = line.strip_prefix("window=")?.splitn(5, ' ');
+        let h = it.next()?.parse().ok()?;
+        let (pid, number) = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+        let how = it.next()?;
+        let pinned = match how {
+            "pinned-tile" => Some(true),
+            "pinned" => Some(false),
+            _ => None,
+        };
+        let place = Place {
+            pid,
+            class: it.next()?.to_string(),
+            number,
+            floating: how != "tile",
+            pinned,
+            order,
+        };
+        Some((h, place))
+    };
+    text.lines().enumerate().filter_map(one).collect()
 }
 
 fn write_state_file(path: &std::path::Path, text: &str) -> std::io::Result<()> {
@@ -7046,6 +7182,8 @@ unsafe fn ipc_dispatch(line: &str) -> String {
         "toggle_tiling" => push_cmd(Cmd::ToggleTiling),
         "toggle_float" => push_cmd(Cmd::ToggleFloat),
         "toggle_fullscreen" => push_cmd(Cmd::ToggleFullscreen),
+        "toggle_pin" => push_cmd(Cmd::TogglePin),
+        "show_keys" => push_cmd(Cmd::ShowKeys),
         "close" => push_cmd(Cmd::CloseFocused),
         "promote_master" => push_cmd(Cmd::PromoteMaster),
         // A name, `next` or `previous`: the active workspace's (#28).
@@ -7088,7 +7226,7 @@ unsafe fn ipc_dispatch(line: &str) -> String {
             );
         }
         "help" => {
-            return "ok switch move focus_next focus_prev toggle_tiling toggle_float toggle_fullscreen close promote_master layout scratchpad terminal browser launcher system_menu reload launch status layouts focus_column_left focus_column_right move_column_left move_column_right cycle_width cycle_height center_column consume_left consume_right toggle_tabbed maximize_column first_column last_column\n".to_string();
+            return "ok switch move focus_next focus_prev toggle_tiling toggle_float toggle_fullscreen toggle_pin show_keys close promote_master layout scratchpad terminal browser launcher system_menu reload launch status layouts focus_column_left focus_column_right move_column_left move_column_right cycle_width cycle_height center_column consume_left consume_right toggle_tabbed maximize_column first_column last_column\n".to_string();
         }
         // The scrolling actions, the same list as extra_hotkeys.
         other => match scroll_action(other) {
@@ -7322,6 +7460,12 @@ unsafe fn restore_windows(list: &[isize]) {
     // (posted, see `reveal`: the shows above may not have landed yet).
     for &h in list {
         unpark_window(h, sent.get(&h).copied(), true);
+    }
+    // A pinned window is no longer kept on top. try_lock: the panic path.
+    if let Ok(pinned) = PINNED.try_lock() {
+        for &h in pinned.iter() {
+            set_topmost(h, false);
+        }
     }
     // Undo dimming and the border for every window, a hung app's last; then
     // the layered style, which waits on each app (unlayer_window), so a hung
@@ -8219,6 +8363,35 @@ fn acts_on_layout(cmd: &Cmd) -> bool {
             | ColumnEdge { .. }
             | ResizeTile(_)
     )
+}
+
+/// The pinned windows Astur put on top, for the exit paths: they have no
+/// Manager.
+static PINNED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+unsafe fn set_topmost(h: isize, on: bool) {
+    let _ = SetWindowPos(
+        hwnd_from(h),
+        if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+        0,
+        0,
+        0,
+        0,
+        // Posted always: it must not wait on a hung app, not even at the exit.
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOSENDCHANGING | SWP_ASYNCWINDOWPOS,
+    );
+}
+
+/// Back to one workspace, and off the top unless it was there before. None when
+/// `h` was not pinned.
+unsafe fn unpin(mgr: &mut Manager, h: isize) -> Option<Pin> {
+    let i = mgr.pinned.iter().position(|p| p.h == h)?;
+    let pin = mgr.pinned.remove(i);
+    PINNED.lock().unwrap().retain(|&p| p != h);
+    if !pin.topmost {
+        set_topmost(h, false);
+    }
+    Some(pin)
 }
 
 /// Put `h` above the other windows without activating it. Z-order only, so
@@ -9611,20 +9784,60 @@ unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
 unsafe fn assign_existing_windows(mgr: &mut Manager) {
     let mut v: Vec<isize> = Vec::new();
     let _ = EnumWindows(Some(enum_proc), LPARAM(&mut v as *mut Vec<isize> as isize));
+    // As they were in the layouts, then the ones that are new.
+    v.sort_by_key(|h| mgr.places.get(h).map_or(usize::MAX, |p| p.order));
     for h in v {
         if mgr.locate(h).is_some() {
             continue;
         }
         let hwnd = hwnd_from(h);
-        let mi = monitor_index_for_window(mgr, hwnd);
-        let a = mgr.monitors[mi].active;
         natural_note(mgr, h);
-        mgr.monitors[mi].workspaces[a].windows.push(h);
-        if should_float(hwnd, match_window_rule(hwnd)) {
-            mgr.monitors[mi].workspaces[a].floating.push(h);
+        let (mi, wi, floating) = match take_place(mgr, h) {
+            Some((mi, wi, place)) => (mi, wi, place.floating),
+            None => {
+                let mi = monitor_index_for_window(mgr, hwnd);
+                let floating = should_float(hwnd, match_window_rule(hwnd));
+                (mi, mgr.monitors[mi].active, floating)
+            }
+        };
+        let ws = &mut mgr.monitors[mi].workspaces[wi];
+        ws.windows.push(h);
+        if floating {
+            ws.floating.push(h);
         }
-        mgr.monitors[mi].workspaces[a].focused = h;
+        ws.focused = h;
     }
+}
+
+/// Where `h` was when Astur last ran, if it is that window still and the
+/// workspace exists; pinned again if it was. Asked once.
+unsafe fn take_place(mgr: &mut Manager, h: isize) -> Option<(usize, usize, Place)> {
+    if mgr.started.elapsed() > std::time::Duration::from_secs(30) {
+        mgr.places.clear();
+    }
+    let place = mgr.places.remove(&h)?;
+    let hwnd = hwnd_from(h);
+    let mut pid = 0u32;
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if pid != place.pid || window_class(hwnd) != place.class {
+        return None; // the handle belongs to another window now
+    }
+    let (mi, wi) = if mgr.cfg.per_monitor {
+        let mi = monitor_index_for_window(mgr, hwnd);
+        (place.number < mgr.monitors[mi].workspaces.len()).then_some((mi, place.number))?
+    } else {
+        mgr.slot_of(place.number)?
+    };
+    if let Some(tiled) = place.pinned {
+        mgr.pinned.push(Pin {
+            h,
+            topmost: false,
+            tiled,
+        });
+        PINNED.lock().unwrap().push(h);
+        set_topmost(h, true);
+    }
+    Some((mi, wi, place))
 }
 
 /// A cosmetic workspace-slide request handed from the manager to the transition
@@ -12906,6 +13119,7 @@ unsafe fn switch_plain(mgr: &mut Manager, mi: usize, old: usize, n: usize) {
     if EXITING.load(Ordering::Relaxed) {
         return;
     }
+    mgr.pins_follow(mi, n);
     SUPPRESS.store(true, Ordering::Relaxed);
     // Iterate by index (no Vec clone per switch): the manager owns `mgr` on this
     // thread and ShowWindow touches no Astur state, so the borrow is safe to hold.
@@ -13208,7 +13422,6 @@ unsafe fn switch_monitor_workspace(mgr: &mut Manager, mi: usize, n: usize) {
     switch_plain(mgr, mi, old, n);
     probe.mark("plain");
     queue_workspace_wallpaper(mgr, mi, n);
-    queue_manager_state(mgr);
 
     // Resolve the new workspace's focus, then style every window to its resting
     // opacity/border NOW. This is what stops the reveal from popping in at 100%
@@ -13333,7 +13546,10 @@ unsafe fn display_settled(mgr: &mut Manager) {
 /// lowers the workspace count): one moved from a hidden workspace onto an
 /// active one must be shown, and vice versa. Without this they stay SW_HIDE'd
 /// and appear to vanish, missing from rescue.lst's hidden list too.
-unsafe fn normalize_visibility(mgr: &Manager) {
+unsafe fn normalize_visibility(mgr: &mut Manager) {
+    for mi in 0..mgr.monitors.len() {
+        mgr.pins_follow(mi, mgr.monitors[mi].active);
+    }
     SUPPRESS.store(true, Ordering::Relaxed);
     for mon in &mgr.monitors {
         let active = mon.active;
@@ -13646,6 +13862,8 @@ unsafe fn run_action(mgr: &mut Manager, action: &str, argument: &str) {
         "toggle_tiling" => Some(Cmd::ToggleTiling),
         "toggle_float" => Some(Cmd::ToggleFloat),
         "toggle_fullscreen" => Some(Cmd::ToggleFullscreen),
+        "toggle_pin" => Some(Cmd::TogglePin),
+        "show_keys" => Some(Cmd::ShowKeys),
         "close" | "close_window" => Some(Cmd::CloseFocused),
         "terminal" => Some(Cmd::LaunchTerminal),
         "browser" => Some(Cmd::LaunchBrowser),
@@ -13918,6 +14136,7 @@ unsafe fn untrack_window(mgr: &mut Manager, h: isize) {
         SCRATCHPAD_HIDDEN.store(false, Ordering::Relaxed);
     }
     unmark_hidden_by_us(h); // untracked -> marker would only go stale
+    unpin(mgr, h);
     let was_focus = mgr.focused().2 == h;
     if let Some((mi, wi, _)) = mgr.detach_window(h) {
         // Nothing places it from here on, and exit and crash rescue know only
@@ -14036,10 +14255,18 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
                         wi = mgr.monitors[mi].active;
                         SCRATCHPAD_HWND.store(h, Ordering::Relaxed);
                     }
+                    // Shown only now, but there when Astur last ran.
+                    let before = if scratch { None } else { take_place(mgr, h) };
+                    if let Some((at, w, _)) = before {
+                        (mi, wi) = (at, w);
+                    }
                     let visible = wi == mgr.monitors[mi].active;
                     // On a scrolling monitor: a new column right of the
                     // focused one, scrolled into view.
-                    let floating = scratch || should_float(hwnd, rule);
+                    let floating = match before {
+                        Some((_, _, place)) => place.floating,
+                        None => scratch || should_float(hwnd, rule),
+                    };
                     // An uncloak retry (#16a) can adopt a window long after
                     // the user moved on to another one, which keeps the OS
                     // foreground and gets no new FOREGROUND event: tile it,
@@ -14704,6 +14931,9 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             if floats && !was_full {
                 float_note(mgr, h);
             }
+            if floats {
+                unpin(mgr, h); // a tile is not on every workspace
+            }
             let ws = &mut mgr.monitors[mi].workspaces[a];
             if let Some(p) = ws.floating.iter().position(|&x| x == h) {
                 ws.floating.remove(p);
@@ -14725,6 +14955,32 @@ unsafe fn process(mgr: &mut Manager, cmd: Cmd) {
             // lie off the view: scroll to it, or it parks while focused.
             ensure_visible(mgr, mi, a);
             retile_monitor(mgr, mi);
+        }
+        Cmd::ShowKeys => show_keys(&mgr.cfg),
+        Cmd::TogglePin => {
+            let (mi, a, h) = mgr.focused();
+            if h == 0 {
+                return;
+            }
+            let floats = |mgr: &Manager| mgr.monitors[mi].workspaces[a].floating.contains(&h);
+            if let Some(pin) = unpin(mgr, h) {
+                // Back into the layout it was taken from.
+                if pin.tiled && mgr.tiling && floats(mgr) {
+                    process(mgr, Cmd::ToggleFloat);
+                }
+                return;
+            }
+            // A tile floats first: pinned, it has no slot to keep.
+            let tiled = mgr.tiling && !mgr.is_untiled(mi, a, h);
+            if tiled {
+                process(mgr, Cmd::ToggleFloat);
+            }
+            let topmost = is_topmost(hwnd_from(h));
+            mgr.pinned.push(Pin { h, topmost, tiled });
+            if !topmost {
+                PINNED.lock().unwrap().push(h);
+                set_topmost(h, true);
+            }
         }
         Cmd::ToggleFullscreen => {
             let (mi, a, h) = mgr.focused();
@@ -20806,13 +21062,18 @@ fn manager_loop(cfg: Config) {
         let mut m = Manager::new(cfg);
         m.arrange(monitors, primary, true);
         if m.cfg.persist_state {
-            for (monitor, active) in m.monitors.iter_mut().zip(load_active_state()) {
+            let path = config_path("ASTUR_STATE", "state.conf");
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            for (monitor, active) in m.monitors.iter_mut().zip(parse_active_state(&text)) {
                 monitor.active = active.min(monitor.workspaces.len().saturating_sub(1));
             }
+            m.places = parse_places(&text);
         }
         reserve_bar(&mut m.monitors, &m.cfg);
         log_monitors(&m);
         assign_existing_windows(&mut m);
+        // Those on a workspace that is not shown go away again.
+        normalize_visibility(&mut m);
         // Into MANAGED before the startup placement, not after it: an app
         // hiding one of these windows meanwhile queues RemoveHidden only once
         // the window is managed (see the EVENT_OBJECT_HIDE arm).
@@ -21011,6 +21272,7 @@ fn manager_loop(cfg: Config) {
             tab_bars_publish(&mgr);
         }
         sync_managed(&mgr);
+        queue_manager_state(&mut mgr);
         if let (Some((t0, name, swp0, skip0)), Some(t1)) = (probe, t1) {
             log_debug!(
                 "cmd {name} process={}us tail={}us swp={} swp_skipped={} queued={depth}",
@@ -26075,6 +26337,287 @@ fn sysmenu_thread() {
     }
 }
 
+/// The overview of every shortcut (Alt+F1): is it up, its window, and when a
+/// key or click last closed it.
+static KEYS_OPEN: AtomicBool = AtomicBool::new(false);
+static KEYS_HWND: AtomicIsize = AtomicIsize::new(0);
+static KEYS_CLOSED_MS: AtomicU64 = AtomicU64::new(0);
+static KEYS_VIEW: Mutex<Option<KeysView>> = Mutex::new(None);
+
+/// Sections of (keys, what they do): `config::shortcut_sheet`.
+type KeysSheet = Vec<(&'static str, Vec<(String, String)>)>;
+
+#[derive(Clone, PartialEq, Debug)]
+enum KeysLine {
+    Title(&'static str),
+    Row(String, String),
+    Gap,
+}
+
+/// The overview as it is drawn: its lines in columns, and the sizes in pixels.
+struct KeysView {
+    columns: Vec<Vec<KeysLine>>,
+    fonts: [isize; 2], // plain, bold
+    keys_w: i32,
+    col_w: i32,
+    row_h: i32,
+    pad: i32,
+}
+
+/// From the hooks: the next key or click closes it. The key that shows it
+/// closes it too, so `show_keys` must not open it again right after.
+unsafe fn keys_dismiss() {
+    KEYS_OPEN.store(false, Ordering::Relaxed);
+    KEYS_CLOSED_MS.store(now_ms(), Ordering::Relaxed);
+    let h = KEYS_HWND.load(Ordering::Relaxed);
+    if h != 0 {
+        let _ = PostMessageW(hwnd_from(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn show_keys(cfg: &Config) {
+    let closed = KEYS_CLOSED_MS.load(Ordering::Relaxed);
+    if LAUNCHER_OPEN.load(Ordering::Relaxed)
+        || SYSMENU_OPEN.load(Ordering::Relaxed)
+        || closed != 0 && now_ms().saturating_sub(closed) < 300
+        || KEYS_OPEN.swap(true, Ordering::Relaxed)
+    {
+        return;
+    }
+    let sheet = config::shortcut_sheet(cfg);
+    let font = (cfg.popup_font_name.clone(), cfg.popup_font_size);
+    spawn_named("keys", move || unsafe {
+        keys_window(&sheet, &font);
+        KEYS_HWND.store(0, Ordering::Relaxed);
+        KEYS_OPEN.store(false, Ordering::Relaxed);
+    });
+}
+
+/// The sections in `n` columns, each whole, in the column that is shortest so far.
+fn keys_columns(sheet: &KeysSheet, n: usize) -> Vec<Vec<KeysLine>> {
+    let mut columns = vec![Vec::new(); n];
+    for (title, rows) in sheet {
+        let Some(column) = columns.iter_mut().min_by_key(|c| c.len()) else {
+            break;
+        };
+        if !column.is_empty() {
+            column.push(KeysLine::Gap);
+        }
+        column.push(KeysLine::Title(title));
+        column.extend((rows.iter()).map(|(k, what)| KeysLine::Row(k.clone(), what.clone())));
+    }
+    columns.retain(|c| !c.is_empty());
+    columns
+}
+
+impl KeysView {
+    /// As many columns and as large a font as fit `room`.
+    unsafe fn fit(sheet: &KeysSheet, font: &(String, i32), dpi: u32, room: (i32, i32)) -> KeysView {
+        let name: Vec<u16> = font.0.encode_utf16().chain(std::iter::once(0)).collect();
+        let least = dpi_px(9, dpi);
+        let mut px = dpi_px(font.1 * 4 / 5, dpi).max(least);
+        loop {
+            let make = |weight| {
+                CreateFontW(
+                    -px,
+                    0,
+                    0,
+                    0,
+                    weight,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET.0 as u32,
+                    OUT_DEFAULT_PRECIS.0 as u32,
+                    CLIP_DEFAULT_PRECIS.0 as u32,
+                    CLEARTYPE_QUALITY.0 as u32,
+                    0,
+                    PCWSTR(name.as_ptr()),
+                )
+                .0 as isize
+            };
+            let fonts = [make(400), make(600)];
+            let widest = |font: isize, texts: &mut dyn Iterator<Item = &String>| {
+                let dc = CreateCompatibleDC(None);
+                let old = SelectObject(dc, HGDIOBJ(font as *mut c_void));
+                let w = texts.map(|t| text_width(dc, t)).max().unwrap_or(0);
+                SelectObject(dc, old);
+                let _ = DeleteDC(dc);
+                w
+            };
+            let rows = || sheet.iter().flat_map(|s| &s.1);
+            let keys_w = widest(fonts[1], &mut rows().map(|r| &r.0)) + px;
+            let col_w = keys_w + widest(fonts[0], &mut rows().map(|r| &r.1));
+            let mut view = KeysView {
+                columns: Vec::new(),
+                fonts,
+                keys_w,
+                col_w,
+                row_h: px * 17 / 10,
+                pad: px * 2,
+            };
+            for n in (1..=3).rev() {
+                view.columns = keys_columns(sheet, n);
+                let (w, h) = view.size();
+                if w <= room.0 && h <= room.1 {
+                    return view;
+                }
+            }
+            if px <= least {
+                view.columns = keys_columns(sheet, 3);
+                return view;
+            }
+            view.drop_fonts();
+            px -= 1;
+        }
+    }
+
+    unsafe fn drop_fonts(&self) {
+        for f in self.fonts {
+            let _ = DeleteObject(HGDIOBJ(f as *mut c_void));
+        }
+    }
+
+    fn size(&self) -> (i32, i32) {
+        let lines = self.columns.iter().map(Vec::len).max().unwrap_or(0) as i32;
+        (
+            self.columns.len() as i32 * (self.col_w + self.pad) + self.pad,
+            lines * self.row_h + 2 * self.pad,
+        )
+    }
+
+    unsafe fn draw(&self, dc: HDC, w: i32, h: i32) {
+        let p = pal();
+        let border = popup_border();
+        let fill = |r: RECT, color: u32| {
+            let brush = CreateSolidBrush(COLORREF(color));
+            FillRect(dc, &r, brush);
+            let _ = DeleteObject(HGDIOBJ(brush.0));
+        };
+        let inside = |b: i32| RECT {
+            left: b,
+            top: b,
+            right: w - b,
+            bottom: h - b,
+        };
+        fill(inside(0), p.frame);
+        fill(inside(border), p.bg);
+        SetBkMode(dc, TRANSPARENT);
+        let old = SelectObject(dc, HGDIOBJ(self.fonts[0] as *mut c_void));
+        let text = |bold: bool, color: u32, s: &str, left: i32, right: i32, top: i32| {
+            SelectObject(dc, HGDIOBJ(self.fonts[usize::from(bold)] as *mut c_void));
+            SetTextColor(dc, COLORREF(color));
+            let mut r = RECT {
+                left,
+                top,
+                right,
+                bottom: top + self.row_h,
+            };
+            let mut v: Vec<u16> = s.encode_utf16().collect();
+            let how = DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+            DrawTextW(dc, &mut v, &mut r, how);
+        };
+        for (i, column) in self.columns.iter().enumerate() {
+            let x = self.pad + i as i32 * (self.col_w + self.pad);
+            let end = x + self.col_w;
+            for (line, y) in column.iter().zip((self.pad..).step_by(self.row_h as usize)) {
+                match line {
+                    KeysLine::Gap => {}
+                    KeysLine::Title(title) => {
+                        text(false, p.dim, title, x, end, y);
+                        let line = RECT {
+                            left: x,
+                            top: y + self.row_h - 1,
+                            right: end,
+                            bottom: y + self.row_h,
+                        };
+                        fill(line, p.divider);
+                    }
+                    KeysLine::Row(keys, what) => {
+                        text(true, p.fg, keys, x, x + self.keys_w, y);
+                        text(false, p.fg, what, x + self.keys_w, end, y);
+                    }
+                }
+            }
+        }
+        SelectObject(dc, old);
+    }
+}
+
+unsafe extern "system" fn keys_wndproc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let win = BeginPaint(h, &mut ps);
+            let mut rc = RECT::default();
+            let _ = GetClientRect(h, &mut rc);
+            if let Some(view) = KEYS_VIEW.lock().unwrap().as_ref() {
+                view.draw(win, rc.right, rc.bottom);
+            }
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, msg, w, l),
+    }
+}
+
+/// Show it on the monitor under the cursor, like the other popups, until it is
+/// dismissed. On its own thread, there only as long as the window.
+unsafe fn keys_window(sheet: &KeysSheet, font: &(String, i32)) {
+    let mut pt = POINT::default();
+    let _ = GetCursorPos(&mut pt);
+    let (dpi, wa) = (dpi_at(pt), work_area_at(pt));
+    let (across, down) = (wa.right - wa.left, wa.bottom - wa.top);
+    let view = KeysView::fit(sheet, font, dpi, (across * 19 / 20, down * 19 / 20));
+    let (w, h) = view.size();
+    let (w, h) = (w.min(across), h.min(down));
+    *KEYS_VIEW.lock().unwrap() = Some(view);
+    let hinst = HINSTANCE(BAR_HINST.load(Ordering::Relaxed) as *mut c_void);
+    let wc = WNDCLASSW {
+        lpfnWndProc: Some(keys_wndproc),
+        hInstance: hinst,
+        hCursor: arrow_cursor(),
+        lpszClassName: w!("astur_keys"),
+        ..Default::default()
+    };
+    RegisterClassW(&wc);
+    let made = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+        w!("astur_keys"),
+        w!(""),
+        WS_POPUP,
+        wa.left + (across - w) / 2,
+        wa.top + (down - h) / 2,
+        w,
+        h,
+        None,
+        None,
+        hinst,
+        None,
+    );
+    if let Ok(hwnd) = made {
+        shape_popup(hwnd, w, h);
+        KEYS_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        // A key pressed while it was being made closed it already.
+        if KEYS_OPEN.load(Ordering::Relaxed) {
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        } else {
+            let _ = DestroyWindow(hwnd);
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            DispatchMessageW(&msg);
+        }
+    }
+    if let Some(view) = KEYS_VIEW.lock().unwrap().take() {
+        view.drop_fonts();
+    }
+}
+
 /// #25: Astur's keyboard target while its focus is on nothing
 /// (claim_empty_focus). Hidden, never shown, own thread, so keys and IME
 /// typed into "nothing" never run on the hook (main) thread. 0 until made.
@@ -30924,6 +31467,142 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_window_goes_along_to_every_workspace() {
+        let (p, t) = (
+            hidden_window(10, 10, 300, 200),
+            hidden_window(0, 0, 100, 100),
+        );
+        let mut mgr = test_manager(2, 3);
+        mgr.tiling = false; // places nothing
+        add(&mut mgr, 0, 1, t, false);
+        add(&mut mgr, 0, 0, p, true);
+        let pin = |mgr: &mut Manager| unsafe { process(mgr, Cmd::TogglePin) };
+        pin(&mut mgr);
+        assert!(unsafe { is_topmost(hwnd_from(p)) } && PINNED.lock().unwrap().contains(&p));
+        mgr.pins_follow(0, 1);
+        assert_eq!(mgr.locate(p), Some((0, 1)));
+        let ws = &mgr.monitors[0].workspaces[1];
+        assert!(ws.floating.contains(&p), "still floating");
+        assert_eq!(ws.focused, t, "the workspace keeps its own focus");
+        // Another monitor's switch is not its business.
+        mgr.pins_follow(1, 2);
+        assert_eq!(mgr.locate(p), Some((0, 1)));
+        // An empty workspace: it is all there is to focus.
+        mgr.pins_follow(0, 2);
+        assert_eq!(mgr.monitors[0].workspaces[2].focused, p);
+        mgr.monitors[0].active = 2;
+        pin(&mut mgr);
+        assert!(mgr.pinned.is_empty() && !unsafe { is_topmost(hwnd_from(p)) });
+        mgr.pins_follow(0, 0);
+        assert_eq!(mgr.locate(p), Some((0, 2)), "no longer pinned");
+        // Closed or hidden by its app, a pin is forgotten.
+        pin(&mut mgr);
+        unsafe { process(&mut mgr, Cmd::Remove(p)) };
+        assert!(mgr.pinned.is_empty() && !PINNED.lock().unwrap().contains(&p));
+        for h in [p, t] {
+            unsafe {
+                let _ = DestroyWindow(hwnd_from(h));
+            }
+        }
+    }
+
+    #[test]
+    fn the_overview_keeps_sections_whole_and_shows_every_row() {
+        let sheet = config::shortcut_sheet(&Config::defaults());
+        let titles: Vec<&str> = sheet.iter().map(|s| s.0).collect();
+        assert_eq!(titles[0], "Windows");
+        assert!(titles.contains(&"Mouse") && !titles.contains(&"Custom"));
+        let has = |keys: &str, what: &str| {
+            sheet
+                .iter()
+                .flat_map(|s| &s.1)
+                .any(|r| r.0 == keys && r.1 == what)
+        };
+        assert!(has("Alt+P", "Pin the window on every workspace"));
+        assert!(has("Alt+F1", "Show every shortcut"));
+        assert!(has("Alt+Shift+arrows", "Move the window in that direction"));
+        let rows: usize = sheet.iter().map(|s| s.1.len()).sum();
+        for n in 1..=3 {
+            let columns = keys_columns(&sheet, n);
+            assert_eq!(columns.len(), n);
+            let row = |l: &&KeysLine| matches!(l, KeysLine::Row(..));
+            assert_eq!(columns.iter().flatten().filter(row).count(), rows);
+            assert!(columns.iter().all(|c| matches!(c[0], KeysLine::Title(_))));
+        }
+        // It gets smaller until it fits, down to a font one can still read.
+        let font = ("Segoe UI".to_string(), 19);
+        for room in [(1800, 1100), (1200, 640), (300, 200)] {
+            let view = unsafe { KeysView::fit(&sheet, &font, 96, room) };
+            let (w, h) = view.size();
+            assert!(room.0 < 1000 || w <= room.0 && h <= room.1, "{w} x {h}");
+            unsafe { view.drop_fonts() };
+        }
+    }
+
+    #[test]
+    fn windows_come_back_to_their_workspace_when_astur_starts_again() {
+        let (a, b, gone) = (
+            hidden_window(0, 0, 100, 100),
+            hidden_window(0, 0, 100, 100),
+            hidden_window(0, 0, 100, 100),
+        );
+        let mut mgr = test_manager(1, 4);
+        mgr.tiling = false;
+        add(&mut mgr, 0, 2, a, false);
+        add(&mut mgr, 0, 0, b, true);
+        unsafe { process(&mut mgr, Cmd::TogglePin) };
+        let pid = std::process::id();
+        let place = |number, floating, pinned, order| Place {
+            pid,
+            class: "Static".into(),
+            number,
+            floating,
+            pinned,
+            order,
+        };
+        let line = |h, p: &Place| place_line(h, p);
+        let text = format!(
+            "version=1\nactive=2\n{}{}{}window=junk\nwindow=1 2 3 tile\n",
+            line(a, &place(2, false, None, 0)),
+            line(b, &place(0, true, Some(false), 0)),
+            line(
+                gone,
+                &Place {
+                    pid: 1,
+                    ..place(1, false, None, 0)
+                }
+            ),
+        );
+        let places = parse_places(&text);
+        assert_eq!(places.len(), 3, "broken lines are left out");
+        assert_eq!(places[&a], place(2, false, None, 2));
+        assert_eq!(places[&b], place(0, true, Some(false), 3));
+        assert_eq!(parse_active_state(&text), [2]);
+
+        let mut mgr = test_manager(1, 4);
+        mgr.places = places.clone();
+        unsafe {
+            let (mi, wi, back) = take_place(&mut mgr, a).expect("still the same window");
+            assert_eq!((mi, wi, back.floating), (0, 2, false));
+            assert!(take_place(&mut mgr, a).is_none(), "once");
+            assert!(
+                take_place(&mut mgr, gone).is_none(),
+                "another program's now"
+            );
+            assert_eq!(take_place(&mut mgr, b).map(|p| p.1), Some(0));
+            assert!(mgr.pinned.iter().any(|p| p.h == b && !p.tiled));
+            // Fewer workspaces now: where it would open anew.
+            let mut few = test_manager(1, 1);
+            few.places = places;
+            assert!(take_place(&mut few, a).is_none());
+            unpin(&mut mgr, b);
+            for h in [a, b, gone] {
+                let _ = DestroyWindow(hwnd_from(h));
+            }
+        }
+    }
+
+    #[test]
     fn a_wheel_on_one_screen_does_not_end_the_fill_of_another() {
         let wheel = Cmd::ScrollWheel {
             steps: 1,
@@ -31192,6 +31871,47 @@ mod tests {
         assert!(inverted.iter().all(|&p| p == 0));
         let mut none: Vec<u32> = Vec::new();
         aa_round_rect(&mut none, 0, [0.0, 0.0, 1.0, 1.0], 0.0, Some(1), None);
+    }
+
+    /// The same for the shortcut overview, dark and light, to $ASTUR_KEYS_RENDER.
+    #[test]
+    #[ignore]
+    fn render_keys_overview() {
+        use windows::Win32::Graphics::Gdi::GetPixel;
+        let Ok(out) = std::env::var("ASTUR_KEYS_RENDER") else {
+            return;
+        };
+        let mut cfg = Config::defaults();
+        cfg.workspace_names = vec!["Web".into(), "Mail".into()];
+        *UI_CFG.lock().unwrap() = Some(cfg.clone());
+        let sheet = config::shortcut_sheet(&cfg);
+        let font = (cfg.popup_font_name.clone(), cfg.popup_font_size);
+        let mut text = String::new();
+        unsafe {
+            let screen = GetDC(None);
+            for (light, room) in [(false, (1824, 1077)), (true, (1216, 646))] {
+                THEME_LIGHT.store(light, Ordering::Relaxed);
+                let view = KeysView::fit(&sheet, &font, 96, room);
+                let (w, h) = view.size();
+                let dc = CreateCompatibleDC(screen);
+                let bmp = CreateCompatibleBitmap(screen, w, h);
+                let old = SelectObject(dc, HGDIOBJ(bmp.0));
+                view.draw(dc, w, h);
+                // A plain PPM: read by any viewer, no header to get wrong.
+                text = format!("P3 {w} {h} 255\n");
+                for (y, x) in (0..h).flat_map(|y| (0..w).map(move |x| (y, x))) {
+                    let p = GetPixel(dc, x, y).0;
+                    text += &format!("{} {} {}\n", p & 255, p >> 8 & 255, p >> 16 & 255);
+                }
+                std::fs::write(format!("{out}-{light}.ppm"), &text).unwrap();
+                SelectObject(dc, old);
+                let _ = DeleteObject(HGDIOBJ(bmp.0));
+                let _ = DeleteDC(dc);
+                view.drop_fonts();
+            }
+            let _ = ReleaseDC(None, screen);
+        }
+        assert!(!text.is_empty());
     }
 
     /// A look check for a human, not a unit test: renders the bar offscreen
@@ -32644,8 +33364,14 @@ mod tests {
         if vk == c.key_cycle_layout {
             return pick(Cmd::CycleLayout(1), Cmd::CycleLayout(-1));
         }
-        // New in 4.0.0, compiled last.
-        (vk == c.key_toggle_fullscreen).then(|| one(Cmd::ToggleFullscreen))?
+        // New in 4.0.0 and 4.1.0, compiled last.
+        if vk == c.key_toggle_fullscreen {
+            return one(Cmd::ToggleFullscreen);
+        }
+        if vk == c.key_toggle_pin {
+            return one(Cmd::TogglePin);
+        }
+        (vk == c.key_show_keys).then(|| one(Cmd::ShowKeys))?
     }
 
     #[test]
@@ -32712,6 +33438,8 @@ mod tests {
         assert_eq!(alt(0x47), sig(Cmd::ToggleTiling));
         assert_eq!(alt(0x54), sig(Cmd::ToggleFloat));
         assert_eq!(alt(0x46), sig(Cmd::ToggleFullscreen));
+        assert_eq!(alt(0x50), sig(Cmd::TogglePin));
+        assert_eq!(alt(0x70), sig(Cmd::ShowKeys));
         let edge = |last, carry| sig(Cmd::ColumnEdge { last, carry });
         assert_eq!(alt(0x24), edge(false, false));
         assert_eq!(alt_shift(0x23), edge(true, true));

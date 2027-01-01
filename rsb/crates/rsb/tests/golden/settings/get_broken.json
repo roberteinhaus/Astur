@@ -50,5 +50,6 @@
   "high_contrast": "bool",
   "kind": "string",
   "ok": "bool",
+  "options": "null",
   "preset": "null"
 }
