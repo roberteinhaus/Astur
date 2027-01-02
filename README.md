@@ -2,8 +2,15 @@
 
 A free, portable tiling window manager for Windows 10 and 11, written in Rust.
 
+> [!IMPORTANT]
+> **This fork goes on as [WBBU](https://github.com/roberteinhaus/wbbu)**, a project of its own:
+> [wbbu.de](https://wbbu.de/en/). 4.1.0 is the last version here, and there will be no fixes for it.
+> WBBU does not take over Astur's settings: uninstall Astur, then install
+> [WBBU](https://github.com/roberteinhaus/wbbu/releases/latest).
+
 > This is Robert Einhaus's fork of [Page011/Astur](https://github.com/Page011/Astur), with its own
 > releases from 3.1.1 on. It is not an official release of the original project.
+> The original Astur is developed there and is not affected.
 
 [![GitHub release](https://img.shields.io/github/v/release/roberteinhaus/Astur)](https://github.com/roberteinhaus/Astur/releases/latest)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
